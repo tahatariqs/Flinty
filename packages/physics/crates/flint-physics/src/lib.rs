@@ -769,7 +769,6 @@ impl PhysicsSystem {
             self.physics_world.remove_collider(collider_handle);
         }
         self.sync.meshes.remove(&entity_id);
-        self.between.forget(entity_id);
         self.held.remove(&entity_id);
         self.sync.carried.remove(&entity_id);
         self.sync.bodies_seen.remove(&entity_id);
@@ -1007,12 +1006,6 @@ impl PhysicsSystem {
     /// triggers onto `events`, then dynamic poses back to the world
     /// (`StepStage::Integrate`, #1617).
     pub fn step_and_publish(&mut self, world: &mut FlintWorld, dt: f64, events: &mut EventBus) {
-        // Where the dynamic bodies begin the step, after every move made by
-        // hand before it (a `vehicle_place`, a push): the frame draws them
-        // between this and where the step leaves them (#1683)
-        self.between
-            .note_step_start(&self.sync, &self.physics_world);
-
         // Step physics
         {
             flint_core::scope!("physics::step", self.physics_world.rigid_body_set.len());

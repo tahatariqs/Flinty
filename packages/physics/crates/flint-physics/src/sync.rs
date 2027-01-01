@@ -119,6 +119,9 @@ pub(crate) struct BodySeen {
     /// last wrote it (#1650): one that differs at a look was written by
     /// something else, a script's `set_position`, and moves a dynamic body
     pose: Option<Pose>,
+    /// Where the body was when `sync_from_physics` last wrote that: still
+    /// there, it has nothing to write
+    rest: Option<Isometry<f32>>,
 }
 
 /// A transform's local pose as physics compares it (#1650): its position
@@ -361,6 +364,9 @@ pub struct PhysicsSync {
     /// world's writes (#1839): a pass visits only the entities written
     /// since, so a forest standing still costs it nothing
     marks: Marks,
+    /// Bodies with entities under them that `sync_from_physics` posed since
+    /// `marks.colliders`, which doesn't count its writes
+    posed: Vec<EntityId>,
     /// Entities `remove_entity` took out, which may still hold a
     /// `rigidbody`: the next `sync_to_physics` looks at them again, as its
     /// walk of every body did
@@ -409,6 +415,17 @@ struct Marks {
     bodies: WriteMark,
     colliders: WriteMark,
     gone: WriteMark,
+}
+
+impl Marks {
+    fn all(&mut self) -> [&mut WriteMark; 4] {
+        [
+            &mut self.new_bodies,
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.gone,
+        ]
+    }
 }
 
 /// The entities written since `mark`, each once and in id order, with
@@ -490,6 +507,7 @@ impl PhysicsSync {
         self.trimesh_pending.clear();
         self.synced_entities.clear();
         self.marks = Marks::default();
+        self.posed.clear();
         self.recheck.clear();
         self.dynamic_bodies.clear();
         self.kinematic_bodies.clear();
@@ -599,6 +617,7 @@ impl PhysicsSync {
                     stamp: world.write_stamp(entity_id),
                     fields: raw_fields(&rb, &BODY_FIELDS),
                     pose: pose_of(world, entity_id),
+                    rest: None,
                 },
             );
 
@@ -1252,7 +1271,7 @@ impl PhysicsSync {
     /// A parented body is written as a local pose against the parent's world matrix.
     pub fn sync_from_physics(&mut self, world: &mut FlintWorld, physics: &PhysicsWorld) {
         // Read everything from the immutable world first, then write.
-        let mut writes: Vec<(EntityId, Vec3, [f32; 4])> = Vec::new();
+        let mut writes: Vec<(EntityId, Isometry<f32>, Vec3, [f32; 4])> = Vec::new();
 
         // The dynamic bodies only: a static one is never written back
         for entity_id in &self.dynamic_bodies {
@@ -1269,11 +1288,22 @@ impl PhysicsSync {
                 continue;
             }
 
-            if world.get_components(*entity_id).is_none() {
+            let Some(stamp) = world.write_stamp(*entity_id) else {
+                continue;
+            };
+
+            // At rest where it was last written, and nothing of its entity
+            // written since: the world has it already, and a write would
+            // have everything that keeps what it read look again. (Under a
+            // parent, what moves that moves its local pose.)
+            let iso = body.position();
+            let still = self
+                .bodies_seen
+                .get(entity_id)
+                .is_some_and(|seen| seen.stamp == Some(stamp) && seen.rest.as_ref() == Some(iso));
+            if still && world.get_parent(*entity_id).is_none() {
                 continue;
             }
-
-            let iso = body.position();
             let t = iso.translation.vector;
             // Reverse the sprite anchor lift applied when the body was placed
             let world_pos = Vec3::new(t.x, t.y - sprite_anchor_offset_y(world, *entity_id), t.z);
@@ -1305,28 +1335,28 @@ impl PhysicsSync {
                 local_pos.z = 0.0;
             }
 
-            writes.push((*entity_id, local_pos, local_quat));
+            writes.push((*entity_id, *iso, local_pos, local_quat));
         }
 
-        for (entity_id, pos, quat) in writes {
+        // When nothing was written since the passes before the step looked,
+        // what is written here is all there is for them to look at, and a
+        // pose is nothing to them but to a collider under the body
+        let quiet = self.marks.all().map(|m| {
+            world
+                .written_since(*m)
+                .is_some_and(|mut ids| ids.next().is_none())
+        });
+
+        for (entity_id, iso, pos, quat) in writes {
             let before = world.write_stamp(entity_id);
             let Some(mut components) = world.get_components_mut(entity_id) else {
                 continue;
             };
-            components.set_field(
-                comp::TRANSFORM,
-                "position",
-                toml::Value::Array(vec![
-                    toml::Value::Float(pos.x as f64),
-                    toml::Value::Float(pos.y as f64),
-                    toml::Value::Float(pos.z as f64),
-                ]),
-            );
-            components.set_field(
-                comp::TRANSFORM,
-                "rotation_quat",
-                toml::Value::Array(quat.iter().map(|c| toml::Value::Float(*c as f64)).collect()),
-            );
+            components.set_numbers(comp::TRANSFORM, "position", &[pos.x, pos.y, pos.z]);
+            components.set_numbers(comp::TRANSFORM, "rotation_quat", &quat);
+            if !world.children(entity_id).is_empty() {
+                self.posed.push(entity_id);
+            }
             // A pose is no layer, mask or scale: when the collider's last
             // look was at the stamp just before this write, it stays seen
             // (#1221), so a falling body is not looked at every step
@@ -1344,6 +1374,13 @@ impl PhysicsSync {
                     seen.stamp = after;
                 }
                 seen.pose = Some(([pos.x, pos.y, pos.z], quat_normalize(&quat)));
+                seen.rest = Some(iso);
+            }
+        }
+        let now = world.write_mark();
+        for (mark, quiet) in self.marks.all().into_iter().zip(quiet) {
+            if quiet {
+                *mark = now;
             }
         }
     }
@@ -1646,7 +1683,8 @@ impl PhysicsSync {
         // need a look (#1839): those entities and everything under them,
         // or every collider when the world's log doesn't say
         let ids: Vec<EntityId> = match written_since(world, &mut self.marks.colliders) {
-            Some(written) => {
+            Some(mut written) => {
+                written.append(&mut self.posed);
                 let mut ids = Vec::new();
                 let mut under = Vec::new();
                 for id in written {
@@ -1662,7 +1700,10 @@ impl PhysicsSync {
                 ids.dedup();
                 ids
             }
-            None => self.seen.keys().copied().collect(),
+            None => {
+                self.posed.clear();
+                self.seen.keys().copied().collect()
+            }
         };
         let layers = &self.layers;
         let rereads = &mut self.rereads;

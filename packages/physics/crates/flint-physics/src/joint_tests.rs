@@ -187,7 +187,9 @@ fn prismatic_settles_at_target_respects_limits_and_updates_in_place() {
     assert!((d - 0.3).abs() < 0.03, "joint_position {d}");
 
     // Script-style target change: written to the component, picked up in place.
-    world.set_field(block, "joint", "motor_target", f(5.0));
+    world
+        .set_field(block, "joint", "motor_target", f(5.0))
+        .unwrap();
     for _ in 0..300 {
         sys.step(&mut world, DT);
     }

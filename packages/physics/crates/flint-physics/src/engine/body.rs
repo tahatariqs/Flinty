@@ -63,6 +63,9 @@ pub(crate) mod changed {
 pub struct RigidBody {
     pos: Isometry<Real>,
     next: Isometry<Real>,
+    /// Where the last step that moved it began, and which step that was
+    was: Isometry<Real>,
+    moved_in: u32,
     linvel: Vector<Real>,
     angvel: Vector<Real>,
     kind: RigidBodyType,
@@ -90,6 +93,8 @@ impl RigidBody {
         Self {
             pos: Isometry::identity(),
             next: Isometry::identity(),
+            was: Isometry::identity(),
+            moved_in: 0,
             linvel: Vector::zeros(),
             angvel: Vector::zeros(),
             kind,
@@ -444,19 +449,33 @@ impl RigidBody {
     // From a step
     // ------------------------------------------------------------------
 
+    /// Where it was as its world's `step`th step, the last one, began.
+    pub(crate) fn before(&self, step: u32) -> &Isometry<Real> {
+        if self.moved_in == step {
+            &self.was
+        } else {
+            &self.pos
+        }
+    }
+
     /// How fast the step has it going, when that isn't for it to say.
     pub(crate) fn moved_at(&mut self, linvel: Vector<Real>, angvel: Vector<Real>) {
         self.linvel = linvel;
         self.angvel = angvel;
     }
 
-    /// Where the step left it.
+    /// Where the step, its world's `step`th, left it.
     pub(crate) fn moved(
         &mut self,
+        step: u32,
         pos: Isometry<Real>,
         linvel: Vector<Real>,
         angvel: Vector<Real>,
     ) {
+        if self.moved_in != step {
+            self.moved_in = step;
+            self.was = self.pos;
+        }
         self.pos = pos;
         self.next = pos;
         self.linvel = linvel;

@@ -108,6 +108,8 @@ fn key(id: ContactId) -> ContactKey {
 }
 
 pub(crate) struct Solver {
+    /// The steps taken, which a body tells the last one that moved it by
+    steps: u32,
     world: World,
     /// Kinematic bodies with a pose to be at by the end of the next step
     sent: Vec<RigidBodyHandle>,
@@ -154,6 +156,7 @@ impl Solver {
         def.friction_callback = Some(friction);
         def.restitution_callback = Some(restitution);
         Self {
+            steps: 0,
             world: World::new(&def),
             sent: Vec::new(),
             moving: HashSet::new(),
@@ -372,6 +375,7 @@ impl Solver {
         colliders: &mut ColliderSet,
         joints: &mut JointSet,
     ) -> Vec<CollisionEvent> {
+        self.steps = self.steps.wrapping_add(1).max(1);
         self.flush(bodies, colliders, joints);
         world_set_gravity(&mut self.world, b_vec(gravity));
         self.send_kinematic(dt, bodies);
@@ -381,6 +385,11 @@ impl Solver {
         self.read_contacts(&mut events);
         self.read_sensors(bodies, colliders, &mut events);
         events
+    }
+
+    /// The last step's number, which [`RigidBody::before`] asks for.
+    pub fn steps(&self) -> u32 {
+        self.steps
     }
 
     /// Set each kinematic body off for the pose it was given, at the speed
@@ -419,7 +428,7 @@ impl Solver {
                     b_quat(&target.rotation),
                 );
                 let still = Vector::zeros();
-                body.moved(target, still, still);
+                body.moved(self.steps, target, still, still);
                 wake_around(world, at);
                 continue;
             }
@@ -472,7 +481,7 @@ impl Solver {
                     pose = target;
                 }
                 let (v, w) = (*body.linvel(), *body.angvel());
-                body.moved(pose, v, w);
+                body.moved(self.steps, pose, v, w);
             } else {
                 let at = &self.world.bodies[index_of(event.body_id) as usize];
                 let (v, w) = if at.set_index == AWAKE_SET {
@@ -485,7 +494,7 @@ impl Solver {
                 } else {
                     (Vector::zeros(), Vector::zeros())
                 };
-                body.moved(pose, v, w);
+                body.moved(self.steps, pose, v, w);
                 body.sleeping = event.fell_asleep;
             }
             for &c in body.colliders() {

@@ -91,14 +91,48 @@ impl DynamicComponents {
 
     /// Set a field value in a component
     pub fn set_field(&mut self, component: &str, field: &str, value: toml::Value) {
-        let comp = self
-            .data
-            .entry(component.to_string())
-            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-
-        if let Some(table) = comp.as_table_mut() {
-            table.insert(field.to_string(), value);
+        // A field that is there is the common case (a pose, every step), and
+        // names nothing new
+        if let Some(table) = self.table_mut(component) {
+            match table.get_mut(field) {
+                Some(slot) => *slot = value,
+                None => {
+                    table.insert(field.to_string(), value);
+                }
+            }
         }
+    }
+
+    /// Set a field to an array of numbers, in the array it holds already
+    /// when that is as long: what a pose written every step is.
+    pub fn set_numbers(&mut self, component: &str, field: &str, numbers: &[f32]) {
+        let number = |n: &f32| toml::Value::Float(f64::from(*n));
+        if let Some(table) = self.table_mut(component) {
+            match table.get_mut(field) {
+                Some(toml::Value::Array(held)) if held.len() == numbers.len() => {
+                    for (slot, n) in held.iter_mut().zip(numbers) {
+                        *slot = number(n);
+                    }
+                }
+                Some(slot) => *slot = toml::Value::Array(numbers.iter().map(number).collect()),
+                None => {
+                    let held = numbers.iter().map(number).collect();
+                    table.insert(field.to_string(), toml::Value::Array(held));
+                }
+            }
+        }
+    }
+
+    /// A component's table, made if it isn't there: `None` for one that
+    /// isn't a table.
+    fn table_mut(&mut self, component: &str) -> Option<&mut toml::Table> {
+        if !self.data.contains_key(component) {
+            self.data.insert(
+                component.to_string(),
+                toml::Value::Table(toml::Table::new()),
+            );
+        }
+        self.data.get_mut(component)?.as_table_mut()
     }
 
     /// Merge data from another DynamicComponents
@@ -198,8 +232,22 @@ impl<'a> ComponentsMut<'a> {
 
     /// Set one field of a component, making the component if it isn't there.
     pub fn set_field(&mut self, component: &str, field: &str, value: toml::Value) {
+        self.index_new(component);
         self.components.set_field(component, field, value);
-        index_add(self.index, component, self.id);
+    }
+
+    /// Set one field to an array of numbers: see
+    /// [`DynamicComponents::set_numbers`].
+    pub fn set_numbers(&mut self, component: &str, field: &str, numbers: &[f32]) {
+        self.index_new(component);
+        self.components.set_numbers(component, field, numbers);
+    }
+
+    /// Index a component about to be made; one that is there is indexed.
+    fn index_new(&mut self, component: &str) {
+        if !self.components.has(component) {
+            index_add(self.index, component, self.id);
+        }
     }
 
     /// Merge fields into a component: see [`DynamicComponents::merge_component`].
