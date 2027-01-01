@@ -321,7 +321,7 @@ pub fn des_shapes(r: &mut SnapReader<'_>, world: &mut World, slots: &mut [Regist
                 } else if let Some(c) = get_slot(slots, gid, GeometryKind::Compound)
                     .and_then(|slot| slot.compound.clone())
                 {
-                    ShapeGeometry::Compound(c)
+                    ShapeGeometry::Compound(std::sync::Arc::new(c))
                 } else {
                     r.ok = false;
                     ShapeGeometry::default()

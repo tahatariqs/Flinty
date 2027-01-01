@@ -36,10 +36,6 @@ pub mod shape_flags {
 }
 
 /// Concrete shape geometry. Maps to C's `type` tag + anonymous union.
-// The compound variant embeds the baked b3DynamicTree by value like the C blob; the
-// f555ee4 tree gained parent/proxy/rebuild arrays, pushing it past the lint threshold.
-// Boxing it would change this public enum, so that is left as a separate API decision.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum ShapeGeometry {
     Capsule(Capsule),
@@ -52,7 +48,8 @@ pub enum ShapeGeometry {
         scale: Vec3,
     },
     HeightField(Arc<HeightFieldData>),
-    Compound(CompoundData),
+    /// Shared, and so a pointer: inline it would double every shape in size
+    Compound(Arc<CompoundData>),
 }
 
 impl ShapeGeometry {

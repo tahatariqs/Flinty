@@ -102,7 +102,7 @@ fn load_box_pile() {
         boxes(&mut world, n);
         sys.initialize(&mut world).unwrap();
         run(&format!("{n} boxes falling"), &mut world, &mut sys, 120);
-        run(&format!("{n} boxes settling"), &mut world, &mut sys, 480);
+        run(&format!("{n} boxes settling"), &mut world, &mut sys, 900);
         run(&format!("{n} boxes settled"), &mut world, &mut sys, 120);
     }
 }

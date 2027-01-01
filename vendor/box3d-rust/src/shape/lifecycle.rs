@@ -442,7 +442,7 @@ pub fn create_baked_compound_shape(
         world,
         body_id,
         def,
-        ShapeGeometry::Compound(compound.clone()),
+        ShapeGeometry::Compound(Arc::new(compound.clone())),
     );
     if shape_id.index1 != 0 {
         crate::recording::with_recording(world, |rec| {

@@ -103,21 +103,25 @@ impl DynamicComponents {
         }
     }
 
-    /// Set a field to an array of numbers, in the array it holds already
-    /// when that is as long: what a pose written every step is.
-    pub fn set_numbers(&mut self, component: &str, field: &str, numbers: &[f32]) {
+    /// Set fields of a component to arrays of numbers, each in the array it
+    /// holds already when that is as long: a pose written every step takes
+    /// no memory and looks the component up once.
+    pub fn set_numbers(&mut self, component: &str, fields: &[(&str, &[f32])]) {
         let number = |n: &f32| toml::Value::Float(f64::from(*n));
-        if let Some(table) = self.table_mut(component) {
-            match table.get_mut(field) {
+        let Some(table) = self.table_mut(component) else {
+            return;
+        };
+        for (field, numbers) in fields {
+            match table.get_mut(*field) {
                 Some(toml::Value::Array(held)) if held.len() == numbers.len() => {
-                    for (slot, n) in held.iter_mut().zip(numbers) {
+                    for (slot, n) in held.iter_mut().zip(*numbers) {
                         *slot = number(n);
                     }
                 }
                 Some(slot) => *slot = toml::Value::Array(numbers.iter().map(number).collect()),
                 None => {
                     let held = numbers.iter().map(number).collect();
-                    table.insert(field.to_string(), toml::Value::Array(held));
+                    table.insert((*field).to_string(), toml::Value::Array(held));
                 }
             }
         }
@@ -194,6 +198,7 @@ pub(crate) fn index_remove(index: &mut ComponentIndex, component: &str, id: Enti
 /// step with what an entity holds.
 pub struct ComponentsMut<'a> {
     id: EntityId,
+    stamp: u64,
     components: &'a mut DynamicComponents,
     index: &'a mut ComponentIndex,
 }
@@ -201,11 +206,13 @@ pub struct ComponentsMut<'a> {
 impl<'a> ComponentsMut<'a> {
     pub(crate) fn new(
         id: EntityId,
+        stamp: u64,
         components: &'a mut DynamicComponents,
         index: &'a mut ComponentIndex,
     ) -> Self {
         Self {
             id,
+            stamp,
             components,
             index,
         }
@@ -214,6 +221,11 @@ impl<'a> ComponentsMut<'a> {
     /// The entity these components belong to.
     pub fn id(&self) -> EntityId {
         self.id
+    }
+
+    /// The entity's `write_stamp` from this write on.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     /// One component's value, to change in place. A component the entity
@@ -236,11 +248,11 @@ impl<'a> ComponentsMut<'a> {
         self.components.set_field(component, field, value);
     }
 
-    /// Set one field to an array of numbers: see
+    /// Set fields to arrays of numbers in one go: see
     /// [`DynamicComponents::set_numbers`].
-    pub fn set_numbers(&mut self, component: &str, field: &str, numbers: &[f32]) {
+    pub fn set_numbers(&mut self, component: &str, fields: &[(&str, &[f32])]) {
         self.index_new(component);
-        self.components.set_numbers(component, field, numbers);
+        self.components.set_numbers(component, fields);
     }
 
     /// Index a component about to be made; one that is there is indexed.

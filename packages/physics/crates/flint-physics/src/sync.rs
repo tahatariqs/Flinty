@@ -119,9 +119,21 @@ pub(crate) struct BodySeen {
     /// last wrote it (#1650): one that differs at a look was written by
     /// something else, a script's `set_position`, and moves a dynamic body
     pose: Option<Pose>,
-    /// Where the body was when `sync_from_physics` last wrote that: still
-    /// there, it has nothing to write
-    rest: Option<Isometry<f32>>,
+    /// What `sync_from_physics` last wrote
+    written: Option<Written>,
+}
+
+/// A body as `sync_from_physics` last wrote it. While the entity holds the
+/// stamp of that write, what it read of the entity holds too.
+#[derive(Clone, Copy, Debug)]
+struct Written {
+    stamp: u64,
+    /// Where the body was: still there, it has nothing to write
+    at: Isometry<f32>,
+    /// How far a sprite's anchor lifts the body over its entity
+    lift: f32,
+    /// `mode_2d`
+    flat: bool,
 }
 
 /// A transform's local pose as physics compares it (#1650): its position
@@ -617,7 +629,7 @@ impl PhysicsSync {
                     stamp: world.write_stamp(entity_id),
                     fields: raw_fields(&rb, &BODY_FIELDS),
                     pose: pose_of(world, entity_id),
-                    rest: None,
+                    written: None,
                 },
             );
 
@@ -1271,7 +1283,7 @@ impl PhysicsSync {
     /// A parented body is written as a local pose against the parent's world matrix.
     pub fn sync_from_physics(&mut self, world: &mut FlintWorld, physics: &PhysicsWorld) {
         // Read everything from the immutable world first, then write.
-        let mut writes: Vec<(EntityId, Isometry<f32>, Vec3, [f32; 4])> = Vec::new();
+        let mut writes: Vec<(EntityId, u64, Written, Vec3, [f32; 4])> = Vec::new();
 
         // The dynamic bodies only: a static one is never written back
         for entity_id in &self.dynamic_bodies {
@@ -1297,45 +1309,57 @@ impl PhysicsSync {
             // have everything that keeps what it read look again. (Under a
             // parent, what moves that moves its local pose.)
             let iso = body.position();
-            let still = self
+            let parent = world.get_parent(*entity_id);
+            let last = self
                 .bodies_seen
                 .get(entity_id)
-                .is_some_and(|seen| seen.stamp == Some(stamp) && seen.rest.as_ref() == Some(iso));
-            if still && world.get_parent(*entity_id).is_none() {
+                .and_then(|seen| seen.written)
+                .filter(|last| last.stamp == stamp);
+            if parent.is_none() && last.is_some_and(|last| last.at == *iso) {
                 continue;
             }
+            let (lift, flat) = match last {
+                Some(last) => (last.lift, last.flat),
+                None => (
+                    sprite_anchor_offset_y(world, *entity_id),
+                    world
+                        .view(*entity_id, components::RIGIDBODY)
+                        .bool("mode_2d", false),
+                ),
+            };
             let t = iso.translation.vector;
             // Reverse the sprite anchor lift applied when the body was placed
-            let world_pos = Vec3::new(t.x, t.y - sprite_anchor_offset_y(world, *entity_id), t.z);
+            let world_pos = Vec3::new(t.x, t.y - lift, t.z);
             let world_quat = na_to_quat(&iso.rotation);
 
-            let (mut local_pos, local_quat) = match world
-                .get_parent(*entity_id)
-                .and_then(|p| self.parent_world_matrix(world, physics, p))
-            {
-                Some(parent_world) => {
-                    // Rigid inverse, then out of the parent's scale: a
-                    // child of a parent scaled 2 sits at half the distance
-                    let (p, q) = rigid_inverse_apply(&parent_world, world_pos, world_quat);
-                    // (unit scale divides by nothing, so it writes what it did)
-                    let [kx, ky, kz] = unit_snapped(mat4_scale(&parent_world));
-                    let unscale = |v: f32, k: f32| if k > 1e-10 { v / k } else { v };
-                    (
-                        Vec3::new(unscale(p.x, kx), unscale(p.y, ky), unscale(p.z, kz)),
-                        q,
-                    )
-                }
-                None => (world_pos, world_quat),
-            };
+            let (mut local_pos, local_quat) =
+                match parent.and_then(|p| self.parent_world_matrix(world, physics, p)) {
+                    Some(parent_world) => {
+                        // Rigid inverse, then out of the parent's scale: a
+                        // child of a parent scaled 2 sits at half the distance
+                        let (p, q) = rigid_inverse_apply(&parent_world, world_pos, world_quat);
+                        // (unit scale divides by nothing, so it writes what it did)
+                        let [kx, ky, kz] = unit_snapped(mat4_scale(&parent_world));
+                        let unscale = |v: f32, k: f32| if k > 1e-10 { v / k } else { v };
+                        (
+                            Vec3::new(unscale(p.x, kx), unscale(p.y, ky), unscale(p.z, kz)),
+                            q,
+                        )
+                    }
+                    None => (world_pos, world_quat),
+                };
 
-            if world
-                .view(*entity_id, components::RIGIDBODY)
-                .bool("mode_2d", false)
-            {
+            if flat {
                 local_pos.z = 0.0;
             }
 
-            writes.push((*entity_id, *iso, local_pos, local_quat));
+            let write = Written {
+                stamp,
+                at: *iso,
+                lift,
+                flat,
+            };
+            writes.push((*entity_id, stamp, write, local_pos, local_quat));
         }
 
         // When nothing was written since the passes before the step looked,
@@ -1347,34 +1371,38 @@ impl PhysicsSync {
                 .is_some_and(|mut ids| ids.next().is_none())
         });
 
-        for (entity_id, iso, pos, quat) in writes {
-            let before = world.write_stamp(entity_id);
+        for (entity_id, before, mut write, pos, quat) in writes {
             let Some(mut components) = world.get_components_mut(entity_id) else {
                 continue;
             };
-            components.set_numbers(comp::TRANSFORM, "position", &[pos.x, pos.y, pos.z]);
-            components.set_numbers(comp::TRANSFORM, "rotation_quat", &quat);
+            components.set_numbers(
+                comp::TRANSFORM,
+                &[
+                    ("position", &[pos.x, pos.y, pos.z]),
+                    ("rotation_quat", &quat),
+                ],
+            );
+            write.stamp = components.stamp();
             if !world.children(entity_id).is_empty() {
                 self.posed.push(entity_id);
             }
             // A pose is no layer, mask or scale: when the collider's last
             // look was at the stamp just before this write, it stays seen
             // (#1221), so a falling body is not looked at every step
-            let after = world.write_stamp(entity_id);
             if let Some(seen) = self.seen.get_mut(&entity_id) {
-                if seen.stamp.is_some() && seen.stamp == before {
-                    seen.stamp = after;
+                if seen.stamp == Some(before) {
+                    seen.stamp = Some(write.stamp);
                 }
             }
             // Nor is it a `rigidbody` field (#1773), and it is the pose a
             // script's write is told from (#1650): the same numbers read
             // back as `pose_of` reads them, an f32 through an f64
             if let Some(seen) = self.bodies_seen.get_mut(&entity_id) {
-                if seen.stamp.is_some() && seen.stamp == before {
-                    seen.stamp = after;
+                if seen.stamp == Some(before) {
+                    seen.stamp = Some(write.stamp);
                 }
                 seen.pose = Some(([pos.x, pos.y, pos.z], quat_normalize(&quat)));
-                seen.rest = Some(iso);
+                seen.written = Some(write);
             }
         }
         let now = world.write_mark();

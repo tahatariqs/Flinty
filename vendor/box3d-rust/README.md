@@ -27,6 +27,19 @@ the one crate that names it.
 3. **A spherical joint swung all the way back** keeps a finite twist axis
    (`joint/spherical.rs`, one `min`): upstream divides by nothing there.
 
-Upstream's own tests pass with all three. To move to a newer box3d-rust, make
+4. **Height fields that go on in the next one** (`height_field/neighbors.rs`,
+   `contact/mesh_neighbors.rs`, `contact/mesh_triangles.rs`).
+   `HeightFieldData::seamless` says the ground doesn't end at the field's
+   border, so a ball rolling from one terrain tile to the next isn't thrown
+   by the border's edge. Off, a field is upstream's.
+5. **The debug walks stay in debug builds** (`world/validate.rs`,
+   `island.rs`): `validate_solver_sets` and `validate_island` return at once
+   in a release build, as C's do. Upstream's walk every body, joint and
+   contact each step and each time one is made: a fifth of the step of 2,000
+   boxes.
+6. **A compound shape's data is a pointer** (`shape/mod.rs`): inline it made
+   every shape, a ball's too, 496 bytes.
+
+Upstream's own tests pass with all six. To move to a newer box3d-rust, make
 these changes to its checkout, run its tests, and copy `src` here without the
 folders and the `*_tests` files named above.
