@@ -383,7 +383,8 @@ pub enum Shape {
     Cuboid(Cuboid),
     Capsule(Capsule),
     Cylinder(Cylinder),
-    ConvexPolyhedron(ConvexPolyhedron),
+    /// A pointer, so a box isn't the size of a hull
+    ConvexPolyhedron(Box<ConvexPolyhedron>),
     TriMesh(TriMesh),
     HeightField(HeightField),
 }
@@ -877,7 +878,8 @@ impl SharedShape {
 
     /// See [`ConvexPolyhedron::from_points`].
     pub fn convex_hull(points: &[Point<Real>]) -> Option<Self> {
-        ConvexPolyhedron::from_points(points).map(|s| Self::new(Shape::ConvexPolyhedron(s)))
+        ConvexPolyhedron::from_points(points)
+            .map(|s| Self::new(Shape::ConvexPolyhedron(Box::new(s))))
     }
 
     /// See [`TriMesh::one_sided`].

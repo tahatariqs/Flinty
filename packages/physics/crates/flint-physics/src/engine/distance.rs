@@ -557,7 +557,8 @@ fn deepest(piece: Piece, b: &Shape, b_in_a: &Isometry<Real>) -> Option<Contact> 
     })
 }
 
-/// A convex shape as Box3D's manifolds take it.
+/// A convex shape as Box3D's manifolds take it, for as long as a question.
+#[allow(clippy::large_enum_variant)]
 enum Core<'a> {
     Ball(Sphere),
     Capsule(BCapsule),

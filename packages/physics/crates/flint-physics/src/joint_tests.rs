@@ -1118,7 +1118,7 @@ fn pod_hinge_stays_finite_under_turning_pitching_kinematic_parent() {
         let span = spans[frame % spans.len()];
         frame += 1;
         sys.begin_frame(span);
-        let steps = (span as f64).floor().max(1.0) as usize;
+        let steps = f64::floor(span).max(1.0) as usize;
         for _ in 0..steps {
             t += DT;
             // Root drives a 6 m circle at 12 m/s and bobs; the body pitches

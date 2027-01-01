@@ -69,14 +69,14 @@ with Flint's passes, "engine" the solver's share. Milliseconds a step, mean.
 
 | Scene | Rapier, engine / whole | Box3D, engine / whole |
 |---|---|---|
-| 500 boxes falling (2 s) | 1.39 / 1.95 | 0.94 / 1.15 |
+| 500 boxes falling (2 s) | 1.39 / 1.95 | 0.91 / 1.09 |
 | 500 boxes at rest | 0.044 / 0.55 | 0.001 / 0.035 |
 | 2,000 boxes falling (2 s) | 8.6 / 13.2 | 5.2 / 7.5 |
-| 2,000 boxes settling (15 s, asleep by the end with Box3D) | 16.9 / 21.8 | 3.9 / 5.6 |
+| 2,000 boxes settling (15 s, asleep by the end with Box3D) | 16.9 / 21.8 | 3.7 / 5.3 |
 | 2,000 boxes after 17 s | 18.0 / 22.9, 1,899 awake | 0.014 / 0.20, none awake |
-| 20 ragdolls, 200 driven joints | 0.62 / 0.92 | 0.69 / 0.86 |
-| 100 ragdolls, 1,000 driven joints | 4.2 / 7.4 | 3.7 / 5.6 |
-| 1,000 balls and boxes on an 80,000-triangle mesh | 7.4 / 9.5 | 2.7 / 3.3 |
+| 20 ragdolls, 200 driven joints | 0.62 / 0.92 | 0.68 / 0.84 |
+| 100 ragdolls, 1,000 driven joints | 4.2 / 7.4 | 3.6 / 5.1 |
+| 1,000 balls and boxes on an 80,000-triangle mesh | 7.4 / 9.5 | 2.8 / 3.5 |
 | 5,000 still trunks on a terrain, 4 balls rolling (`still_forest_cost`) | 0.015-0.026 (#1962) | 0.014 / 0.016 |
 
 | | Rapier | Box3D |
@@ -84,7 +84,7 @@ with Flint's passes, "engine" the solver's share. Milliseconds a step, mean.
 | A ray | 853 ns | 730 ns |
 | A sphere cast | 18.6 us | 4.5 us |
 | An 80,000-triangle mesh collider | 16.7 MB | 11.2 MB |
-| 10,000 boxes a tenth of a metre apart, after a step | 57 MB | 70 MB |
+| 10,000 boxes a tenth of a metre apart, after a step | 57 MB | 68 MB |
 | 1,000 copies of one mesh, made in | 42 ms | 5 ms |
 
 ## Checked on
@@ -114,7 +114,7 @@ with Flint's passes, "engine" the solver's share. Milliseconds a step, mean.
 
 ## Consequences
 
-- **Memory per body is up by a quarter** (1.3 KB a box, with its contacts):
+- **Memory per body is up by a fifth** (1.1 KB a box, with its contacts):
   each body and collider has a record on each side.
 - **What is fixed always stops a body**, `ccd` or not. A game that relied on
   tunnelling through a thin static wall has a wall now.

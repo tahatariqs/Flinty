@@ -36,6 +36,7 @@ fn floor(world: &mut FlintWorld) {
 }
 
 /// This process's resident memory, in MB (Linux; 0 elsewhere).
+#[allow(clippy::disallowed_methods)] // no game's file: the kernel's
 fn resident_mb() -> f64 {
     std::fs::read_to_string("/proc/self/statm")
         .ok()
