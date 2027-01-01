@@ -305,6 +305,19 @@ pub struct Manifold {
     pub rolling_impulse: Vec3,
     /// The number of contact points, 0 to 4.
     pub point_count: i32,
+    /// How the two surfaces meet. A contact's first manifold alone says it, for
+    /// all of them: C keeps it on the contact, and most contacts aren't
+    /// touching (Flint).
+    pub surface: ContactSurface,
+}
+
+/// Mixed friction and restitution. (b3Contact's `friction` to `tangentVelocity`)
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ContactSurface {
+    pub friction: f32,
+    pub restitution: f32,
+    pub rolling_resistance: f32,
+    pub tangent_velocity: Vec3,
 }
 
 impl Default for Manifold {
@@ -316,6 +329,7 @@ impl Default for Manifold {
             friction_impulse: VEC3_ZERO,
             rolling_impulse: VEC3_ZERO,
             point_count: 0,
+            surface: ContactSurface::default(),
         }
     }
 }

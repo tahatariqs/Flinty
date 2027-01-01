@@ -13,7 +13,7 @@ use crate::body::{decode_awake_index, BodySim, BodyState};
 use crate::constants::{speculative_distance, MAX_MANIFOLD_POINTS, MIN_FRICTION_WEIGHT};
 use crate::contact::{contact_flags, Contact, ContactSpec};
 use crate::core::{NULL_INDEX, SIMD_WIDTH};
-use crate::manifold::{Manifold, ManifoldPoint};
+use crate::manifold::{ContactSurface, Manifold, ManifoldPoint};
 use crate::math_functions::max_int;
 use crate::simd_scalar::{
     abs_w, add_vw, add_w, all_zero_w, and_w, any_true_w, blend_w, cross_w, div_w, dot_w,
@@ -153,17 +153,15 @@ fn prepare_constraint_w(
     let i_b = gather_inv_inertia_w(&sim_lanes_b);
 
     // An empty lane reads b3_zeroContact.
-    let contact_field = |l: usize, f: fn(&Contact) -> f32| match contact_lanes[l] {
-        Some(c) => f(c),
-        None => 0.0,
-    };
-    let friction = gather_lanes!(|l| contact_field(l, |c| c.friction));
-    let rolling_resistance = gather_lanes!(|l| contact_field(l, |c| c.rolling_resistance));
-    let restitution = gather_lanes!(|l| contact_field(l, |c| c.restitution));
+    let surfaces: [ContactSurface; SIMD_WIDTH] =
+        core::array::from_fn(|l| contact_lanes[l].map(Contact::surface).unwrap_or_default());
+    let friction = gather_lanes!(|l| surfaces[l].friction);
+    let rolling_resistance = gather_lanes!(|l| surfaces[l].rolling_resistance);
+    let restitution = gather_lanes!(|l| surfaces[l].restitution);
     let tangent_velocity = Vec3W {
-        x: gather_lanes!(|l| contact_field(l, |c| c.tangent_velocity.x)),
-        y: gather_lanes!(|l| contact_field(l, |c| c.tangent_velocity.y)),
-        z: gather_lanes!(|l| contact_field(l, |c| c.tangent_velocity.z)),
+        x: gather_lanes!(|l| surfaces[l].tangent_velocity.x),
+        y: gather_lanes!(|l| surfaces[l].tangent_velocity.y),
+        z: gather_lanes!(|l| surfaces[l].tangent_velocity.z),
     };
 
     let inv_i_ab = add_sym_w(i_a, i_b);

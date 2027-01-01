@@ -354,7 +354,7 @@ pub fn create_body(world: &mut World, def: &crate::types::BodyDef) -> BodyId {
 
     let local_index = {
         let set = &mut world.solver_sets[set_id as usize];
-        set.body_sims.push(body_sim);
+        crate::core::push_by_half(&mut set.body_sims, body_sim);
         let local_index = set.body_sims.len() as i32 - 1;
 
         if set_id == AWAKE_SET {
@@ -366,13 +366,13 @@ pub fn create_body(world: &mut World, def: &crate::types::BodyDef) -> BodyId {
                 def.angular_velocity
             };
             body_state.flags = sim_flags;
-            set.body_states.push(body_state);
+            crate::core::push_by_half(&mut set.body_states, body_state);
         }
         local_index
     };
 
     if body_id == world.bodies.len() as i32 {
-        world.bodies.push(Body::default());
+        crate::core::push_by_half(&mut world.bodies, Body::default());
     } else {
         debug_assert!(world.bodies[body_id as usize].id == NULL_INDEX);
     }

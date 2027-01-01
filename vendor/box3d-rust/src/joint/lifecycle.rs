@@ -98,7 +98,7 @@ pub(crate) fn create_joint(world: &mut World, def: &JointDef, joint_type: JointT
     // Create joint id and joint
     let joint_id = world.joint_id_pool.alloc_id();
     if joint_id == world.joints.len() as i32 {
-        world.joints.push(Joint::default());
+        crate::core::push_by_half(&mut world.joints, Joint::default());
     }
 
     {

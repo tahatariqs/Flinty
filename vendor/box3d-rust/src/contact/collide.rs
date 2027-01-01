@@ -207,7 +207,6 @@ fn collide_task(
             let angular_distance = min_float(angle_a * angle_a, angle_b * angle_b);
 
             let xf = inv_mul_world_transforms(transform_a, transform_b);
-            let xfc = contact.cached_relative_pose;
             let max_extent_a = if is_static_sim_index(encoded_a) {
                 Vec3 {
                     x: 0.0,
@@ -227,14 +226,15 @@ fn collide_task(
                 sim_b.max_extent
             };
             let max_extent = max(max_extent_a, max_extent_b);
-            let dist_squared = distance_squared(xf.p, xfc.p);
+            let dist_squared = distance_squared(xf.p, contact.cached_relative_position);
 
             if angular_distance > CONTACT_RECYCLE_ANGULAR_DISTANCE
                 && dist_squared < recycle_tolerance * recycle_tolerance
             {
                 let distance = dist_squared.sqrt();
                 let slack = recycle_tolerance - distance;
-                let qr = inv_mul_quat(xfc.q, xf.q);
+                let cached_q = inv_mul_quat(contact.cached_rotation_a, contact.cached_rotation_b);
+                let qr = inv_mul_quat(cached_q, xf.q);
                 let arc = modified_cross(abs(qr.v), max_extent);
                 let arc_sq = 4.0 * length_squared(arc);
                 if arc_sq < slack * slack {
@@ -264,7 +264,7 @@ fn collide_task(
             let contact = &mut world.contacts[contact_index as usize];
             contact.cached_rotation_a = transform_a.q;
             contact.cached_rotation_b = transform_b.q;
-            contact.cached_relative_pose = inv_mul_world_transforms(transform_a, transform_b);
+            contact.cached_relative_position = inv_mul_world_transforms(transform_a, transform_b).p;
             contact.flags |= contact_flags::RELATIVE_TRANSFORM_VALID;
         }
 

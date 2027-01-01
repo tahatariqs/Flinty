@@ -38,15 +38,12 @@ pub fn wake_solver_set(world: &mut World, set_index: i32) {
             body.flags
         };
 
-        world.solver_sets[AWAKE_SET as usize]
-            .body_sims
-            .push(sim_src);
+        let awake_set = &mut world.solver_sets[AWAKE_SET as usize];
+        crate::core::push_by_half(&mut awake_set.body_sims, sim_src);
 
         let mut state = IDENTITY_BODY_STATE;
         state.flags = flags;
-        world.solver_sets[AWAKE_SET as usize]
-            .body_states
-            .push(state);
+        crate::core::push_by_half(&mut awake_set.body_states, state);
 
         // Move non-touching contacts from disabled set to awake set.
         let encoded_body_sim_index = awake_body_count;

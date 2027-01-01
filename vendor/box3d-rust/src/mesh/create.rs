@@ -205,6 +205,10 @@ pub fn create_mesh(
         &mut tree_height,
     );
 
+    // Room was made for a leaf a triangle, and a leaf holds four to eight
+    temp_nodes.shrink_to_fit();
+    vertices.shrink_to_fit();
+
     let mut byte_count = align_up8(MESH_DATA_SIZE);
     let node_offset = byte_count as i32;
     byte_count += align_up8(temp_nodes.len() * MESH_NODE_SIZE);

@@ -107,6 +107,32 @@ pub fn bounding_power_of2(x: i32) -> i32 {
     32 - clz32((x as u32) - 1) as i32
 }
 
+/// Push onto an array that lasts as long as the world: it grows by half, as
+/// C's do (`b3Array_Push`), where a `Vec` doubles. An array holds a fifth more
+/// than it needs on average, not two fifths.
+#[inline]
+pub(crate) fn push_by_half<T>(array: &mut Vec<T>, item: T) {
+    if array.len() == array.capacity() {
+        grow_by_half(array);
+    }
+    array.push(item);
+}
+
+/// Give back an array's room when it uses less than a quarter of it, down to
+/// twice what it uses: what falls asleep leaves the awake arrays, and they
+/// would stay as big as they ever were.
+pub(crate) fn give_back<T>(array: &mut Vec<T>) {
+    const SMALL: usize = 64;
+    if array.capacity() > SMALL && array.len() < array.capacity() / 4 {
+        array.shrink_to((array.len() * 2).max(SMALL));
+    }
+}
+
+#[cold]
+fn grow_by_half<T>(array: &mut Vec<T>) {
+    array.reserve_exact((array.len() / 2).max(8));
+}
+
 /// (ctz.h: b3RoundUpPowerOf2)
 pub fn round_up_power_of2(x: i32) -> i32 {
     if x <= 1 {

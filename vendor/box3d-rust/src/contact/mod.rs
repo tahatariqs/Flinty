@@ -8,8 +8,8 @@
 
 use crate::core::NULL_INDEX;
 use crate::distance::SimplexCache;
-use crate::manifold::{Manifold, SatCache};
-use crate::math_functions::{Quat, Transform, Vec3, QUAT_IDENTITY, TRANSFORM_IDENTITY, VEC3_ZERO};
+use crate::manifold::{ContactSurface, Manifold, SatCache};
+use crate::math_functions::{Quat, Vec3, QUAT_IDENTITY, VEC3_ZERO};
 
 /// Contact flag bits. (enum b3ContactFlags)
 pub mod contact_flags {
@@ -91,7 +91,9 @@ pub struct ConvexContact {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContactGeometry {
     Convex(ConvexContact),
-    Mesh(MeshContact),
+    /// Boxed: most contacts aren't on a mesh, and every one is as big as the
+    /// biggest (Flint)
+    Mesh(Box<MeshContact>),
 }
 
 impl Default for ContactGeometry {
@@ -160,13 +162,9 @@ pub struct Contact {
     /// Cache for contact recycling.
     pub cached_rotation_a: Quat,
     pub cached_rotation_b: Quat,
-    pub cached_relative_pose: Transform,
-
-    /// Mixed friction and restitution
-    pub friction: f32,
-    pub restitution: f32,
-    pub rolling_resistance: f32,
-    pub tangent_velocity: Vec3,
+    /// Where B was in A's frame. Its rotation there isn't kept: it is
+    /// `inv_mul_quat` of the two above (Flint)
+    pub cached_relative_position: Vec3,
 
     /// Usage determined by SIM_MESH_CONTACT in flags
     pub geometry: ContactGeometry,
@@ -180,6 +178,14 @@ impl Contact {
     /// Manifold count. (C: manifoldCount)
     pub fn manifold_count(&self) -> i32 {
         self.manifolds.len() as i32
+    }
+
+    /// How the surfaces meet: nothing said of two that aren't touching.
+    pub fn surface(&self) -> ContactSurface {
+        self.manifolds
+            .first()
+            .map(|m| m.surface)
+            .unwrap_or_default()
     }
 }
 
@@ -202,11 +208,7 @@ impl Default for Contact {
             manifolds: Vec::new(),
             cached_rotation_a: QUAT_IDENTITY,
             cached_rotation_b: QUAT_IDENTITY,
-            cached_relative_pose: TRANSFORM_IDENTITY,
-            friction: 0.0,
-            restitution: 0.0,
-            rolling_resistance: 0.0,
-            tangent_velocity: VEC3_ZERO,
+            cached_relative_position: VEC3_ZERO,
             geometry: ContactGeometry::default(),
             generation: 0,
         }

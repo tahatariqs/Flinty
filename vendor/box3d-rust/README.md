@@ -40,6 +40,27 @@ the one crate that names it.
 6. **A compound shape's data is a pointer** (`shape/mod.rs`): inline it made
    every shape, a ball's too, 496 bytes.
 
-Upstream's own tests pass with all six. To move to a newer box3d-rust, make
+7. **Arrays hold what they use** (`core.rs` `push_by_half` and `give_back`,
+   and where they are called). An array as long as the scene grows by half, as
+   C's do, where a `Vec` doubles; a contact's manifolds and a sleeping
+   island's arrays are made exactly as long as they are; a contact that ends
+   frees its manifolds; and the awake arrays shrink once a heap falls asleep.
+   A `Vec`'s first push makes room for four, and a manifold is 292 bytes.
+8. **A contact is 168 bytes, not 232** (`contact/mod.rs`,
+   `manifold/types.rs`). What only a touching pair needs, its mixed friction
+   and restitution, is on its first manifold (`ContactSurface`): three contacts
+   in four aren't touching. What only a mesh's contact needs is boxed, and the
+   cached rotation of one body in the other's frame is worked out from the two
+   beside it, to the same bits.
+9. **The pair set keeps its keys alone** (`table.rs`), 8 bytes a slot and not
+   16: the hash is worked out again when the table grows.
+10. **A mesh gives back what its tree was built in** (`mesh/create.rs`): room
+    was made for a leaf per triangle, and nearly half of it is never used.
+
+A recording's snapshot has the same layout with all of them.
+
+Upstream's own tests pass with all ten, but for `table_tests`' one on a slot's
+`{ key, hash }` (9) and the check that no file is over 800 lines
+(`joint/prismatic.rs`, 2). To move to a newer box3d-rust, make
 these changes to its checkout, run its tests, and copy `src` here without the
 folders and the `*_tests` files named above.
