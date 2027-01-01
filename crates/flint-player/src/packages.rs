@@ -909,6 +909,7 @@ mod tests {
             "rig-2d",
             "trail",
             "vehicle",
+            "vr",
             "toy",
         ];
         let kept: Vec<&str> = before.into_iter().filter(|p| registry.has(p)).collect();
@@ -956,6 +957,7 @@ mod tests {
             "rig-2d",
             "trail",
             "vehicle",
+            "vr",
         ]
         .into_iter()
         .filter(|name| built_feature(name))
@@ -993,6 +995,7 @@ mod tests {
             "rig-2d",
             "trail",
             "vehicle",
+            "vr",
         ] {
             assert!(PLAYER_PACKAGES.contains(&name), "{name}");
             assert_eq!(registry().has(name), built_feature(name), "{name}");

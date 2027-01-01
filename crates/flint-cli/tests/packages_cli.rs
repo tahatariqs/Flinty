@@ -722,7 +722,7 @@ fn build_web_dry_run_builds_the_web_player_from_the_list() {
         .collect();
     assert_eq!(
         lacks,
-        ["procgen", "cave", "flight", "living", "music", "rig-2d", "trail", "vehicle"],
+        ["procgen", "cave", "flight", "living", "music", "rig-2d", "trail", "vehicle", "vr"],
         "ai has no part in the player, so the player never lacks it"
     );
     let dist = doc["dist"].as_str().unwrap();

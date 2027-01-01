@@ -35,8 +35,11 @@ pub struct HeadsetPoint {
     pub package: &'static str,
     /// The headset this run is played in, or `None` when it wasn't asked
     /// for. An error ends the run: it was asked for and there is none.
-    pub open: fn(&mut HeadsetAsk) -> anyhow::Result<Option<Box<dyn Headset>>>,
+    pub open: OpenHeadset,
 }
+
+/// A package's way to open one.
+pub type OpenHeadset = fn(&mut HeadsetAsk) -> anyhow::Result<Option<Box<dyn Headset>>>;
 
 /// What a run says when it asks for a headset.
 pub struct HeadsetAsk<'a> {

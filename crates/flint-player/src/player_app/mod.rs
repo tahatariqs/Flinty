@@ -65,11 +65,11 @@ mod frame_history;
 #[cfg(test)]
 mod frame_notes_tests;
 pub mod frame_rate;
-mod game_core;
+pub mod game_core;
 pub mod headless_game;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod headless_hud;
-pub mod headset;
+mod headset;
 // A HUD sprite past egui's default texture side, painted headless (#1838)
 #[cfg(test)]
 mod headless_hud_tests;

@@ -278,7 +278,7 @@ impl GpuClock {
                 };
                 let ticks = tick(8).saturating_sub(tick(0));
                 // A clock that says nothing (#1316) is no clock
-                self.last = (ticks > 0).then(|| (ticks as f64 * self.ms_per_tick) as f32);
+                self.last = (ticks > 0).then_some((ticks as f64 * self.ms_per_tick) as f32);
             }
             buffer.unmap();
             state.store(FREE, Ordering::Release);

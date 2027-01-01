@@ -24,12 +24,6 @@ impl HeadsetSlot {
     pub(crate) fn on(&self) -> bool {
         self.device.is_some()
     }
-
-    /// The headset, for a test.
-    #[cfg(test)]
-    pub(crate) fn device(&self) -> Option<&dyn flint_package::Headset> {
-        self.device.as_deref()
-    }
 }
 
 fn gpu_of(context: &RenderContext) -> HeadsetGpu<'_> {

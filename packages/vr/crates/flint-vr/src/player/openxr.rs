@@ -132,11 +132,8 @@ fn lens(view: &xr::View) -> Option<Lens> {
         down: view.fov.angle_down.tan(),
     };
     let sound = fov.right - fov.left > 0.01 && fov.up - fov.down > 0.01;
-    Some(Lens {
-        pose: pose(&view.pose)?,
-        fov,
-    })
-    .filter(|_| sound)
+    let pose = pose(&view.pose)?;
+    sound.then_some(Lens { pose, fov })
 }
 
 /// Every extension asked for that the runtime offers: the profiles', and

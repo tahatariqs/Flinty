@@ -252,10 +252,7 @@ impl VrHeadset {
             return;
         };
         state.pointing = Some((side, state.origin * on));
-        input.process_mouse_move(
-            at[0] as f64 * window.0 as f64,
-            at[1] as f64 * window.1 as f64,
-        );
+        input.process_mouse_move(at[0] as f64 * window.0, at[1] as f64 * window.1);
         let hand = state.hand(side);
         if hand.pressed(Act::Trigger) {
             self.pointer_down = true;

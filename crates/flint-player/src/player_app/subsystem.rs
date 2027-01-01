@@ -201,6 +201,7 @@ pub(crate) const EVERY_SCENE: (&[&str], &[&str]) = (
         "screen_ui",
         "terrain",
         "trail",
+        "vr",
     ],
 );
 

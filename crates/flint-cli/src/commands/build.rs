@@ -2055,7 +2055,7 @@ mod tests {
         assert_eq!(plan.cli.options, ["sound", "gamepad", "dialogs"]);
         assert_eq!(
             plan.left_out,
-            ["ai", "cave", "flight", "living", "music", "rig-2d", "trail", "vehicle"]
+            ["ai", "cave", "flight", "living", "music", "rig-2d", "trail", "vehicle", "vr"]
         );
     }
 
@@ -2665,6 +2665,7 @@ mod tests {
                 "trail",
                 "user-styles",
                 "vehicle",
+                "vr",
                 "watercolor"
             ]
         );
@@ -2704,6 +2705,7 @@ mod tests {
                 "trail",
                 "user-styles",
                 "vehicle",
+                "vr",
                 "watercolor"
             ]
         );

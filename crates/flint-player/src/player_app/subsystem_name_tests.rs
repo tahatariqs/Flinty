@@ -97,6 +97,11 @@ shape = "box"
 size = [2.0, 0.6, 3.0]
 [entities.craft.flight_controller]
 auto_level = 0.0
+
+[entities.headset.transform]
+position = [0.0, 0.0, 10.0]
+[entities.headset.vr_rig]
+turn = "none"
 "#;
 
 /// A second of quiet tone, 32-bit float stereo as flint-music writes them.
