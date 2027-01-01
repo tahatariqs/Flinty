@@ -30,7 +30,7 @@ mask = { type = "array", element = "string", description = "The layers it meets;
 # `mask` entry is left out
 layers = ["layer", "mask"]
 
-# Physics hands a collider to Rapier only as part of its entity's body
+# Physics simulates a collider only as part of its entity's body
 # (#804). A terrain or a spline mesh makes its own static trimesh
 [[component.collider.scene.needs]]
 component = "rigidbody"

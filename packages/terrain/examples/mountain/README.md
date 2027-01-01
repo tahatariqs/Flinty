@@ -125,7 +125,7 @@ the renderer's `sync` phase rebuilds every tree's draw items every frame
 (7.9 ms of the 17.5, #1831), and 2,300 static trunk colliders cost physics
 1.4 ms a frame with nothing near them moving. Since #1839 a still forest
 costs a step about 10 us, and since #1962, with the static colliders kept
-out of Rapier's broad phase, four balls rolling among 5,000 trunks about
+out of physics' pair search, four balls rolling among 5,000 trunks about
 30 us (`still_forest_cost`; 0.2 ms before); the table
 above is from before. On the GPU, SSAO is
 7.7 of the 14.2 ms. The draws are cheap: the pines draw as one instanced

@@ -60,6 +60,9 @@ clips were deferred until the trike needs them.
   typed component view
   ([ADR 0115](0115-scene-diagnostics-and-complete-schemas.md)), and
   `joint.type` also takes `slider` and `ball`.
+- Since then: The joints are Box3D's since [ADR
+  0147](0147-box3d-in-place-of-rapier.md); the component and its units are
+  as decided here.
 
 ## Sources
 

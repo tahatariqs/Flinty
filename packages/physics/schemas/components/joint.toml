@@ -1,11 +1,11 @@
 # Physics joint (ADR 0069). Attaches this entity's rigidbody to another body
-# with a Rapier impulse joint. The jointed entity should be a dynamic body; the
+# (ADR 0147). The jointed entity should be a dynamic body; the
 # parent is usually kinematic (script-posed) or static. Anchors and axes are in
 # this entity's local frame; every entity on the physics chain must have unit
-# scale. Angles are degrees, distances metres; the engine converts for Rapier.
+# scale. Angles are degrees, distances metres; the engine converts.
 # Every default below is the value the reader falls back to (#792).
 [component.joint]
-description = "Rapier impulse joint from this entity's rigidbody to another body"
+description = "Joint from this entity's rigidbody to another body"
 
 [component.joint.fields]
 type = { type = "enum", values = ["hinge", "prismatic", "slider", "spherical", "ball", "fixed"], default = "hinge", description = "Joint kind: hinge (one rotation axis), prismatic or slider (one slide axis), spherical or ball (ball joint), fixed (welded)" }
@@ -17,6 +17,6 @@ motor_target = { type = "f32", default = 0.0, description = "Position target in 
 motor_stiffness = { type = "f32", default = 0.0, min = 0.0, description = "Spring stiffness pulling toward motor_target; 0 with 0 damping disables the motor" }
 motor_damping = { type = "f32", default = 0.0, min = 0.0, description = "Motor damping (settle speed)" }
 motor_max_force = { type = "f32", default = 0.0, min = 0.0, description = "Maximum motor force/torque; 0 = unlimited" }
-motor_model = { type = "enum", values = ["acceleration", "force"], default = "acceleration", description = "acceleration = mass independent gains; force = raw spring gains" }
+motor_model = { type = "enum", values = ["acceleration", "force"], default = "acceleration", description = "acceleration = gains scaled by the jointed body's own inertia about the joint, the same swing at any mass; force = the gains as they are, N m a degree or N a metre, for a limb that has to lift something or hangs off its own centre" }
 motor_axis = { type = "enum", values = ["x", "y", "z"], default = "x", description = "Spherical joints only: which angular axis the motor and limits act on" }
 contacts_enabled = { type = "bool", default = false, description = "Let the two jointed bodies collide with each other" }

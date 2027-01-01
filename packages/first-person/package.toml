@@ -1,5 +1,5 @@
 # First person (ADR 0138 decision 4, #1618, epic #1611): a walker on
-# Rapier's kinematic character controller, and the eye it looks through.
+# Physics' kinematic character controller, and the eye it looks through.
 # A standard package: on unless a game writes `first-person = false`, so a
 # game that writes nothing keeps its walk. It was physics' built-in
 # controller until #1618 (ADR 0134 decision 4, which ADR 0138 supersedes).
@@ -15,7 +15,7 @@
 name = "first-person"
 version = "0.1.1"
 tier = "standard"
-summary = "A first-person walker on Rapier's character controller, and the eye the camera and listener follow"
+summary = "A first-person walker on physics' character controller, and the eye the camera and listener follow"
 engine = ">=0.1, <0.3"
 
 # It sweeps its capsule through physics' world, and its body is physics'

@@ -4,8 +4,8 @@
 # that turns freely about all three of its axes. A feature: off unless a
 # game lists `flight = "*"`.
 #
-# The craft is a dynamic Rapier body whose velocity and spin the package
-# sets once a fixed step, before Rapier's step integrates them: Rapier's
+# The craft is a dynamic body whose velocity and spin the package
+# sets once a fixed step, before physics' step integrates them: its
 # solver then keeps it out of the walls (with CCD, so a boost doesn't
 # tunnel), it pushes other dynamic bodies, and physics draws it between
 # steps as it draws every dynamic body. Why not a kinematic body swept as
@@ -19,10 +19,10 @@
 name = "flight"
 version = "0.1.0"
 tier = "feature"
-summary = "A six-degree-of-freedom craft on a Rapier body, flown at the fixed step, and its chase camera"
+summary = "A six-degree-of-freedom craft on a physics body, flown at the fixed step, and its chase camera"
 engine = ">=0.1, <0.3"
 
-# Its craft is a Rapier body, and it reads that body's velocity and contacts
+# Its craft is a physics body, and it reads that body's velocity and contacts
 [requires]
 physics = "*"
 

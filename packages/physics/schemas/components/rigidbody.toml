@@ -2,7 +2,7 @@
 # the reader falls back to (#792): `angular_damping` was stated as 0.05, but
 # the reader has always used 0.0, so 0.0 it is.
 [component.rigidbody]
-description = "Rapier rigid body: static, dynamic or kinematic. A field written after the body is made changes the same body at the next step, and wakes it (#1773)"
+description = "Rigid body: static, dynamic or kinematic. A field written after the body is made changes the same body at the next step, and wakes it (#1773)"
 
 [component.rigidbody.fields]
 body_type = { type = "enum", values = ["static", "dynamic", "kinematic", "kinematic_position", "kinematic_velocity"], default = "static", description = "Physics body type ('kinematic' is position-based, the same as 'kinematic_position'). Written later, the body changes type where it is: a crate set 'kinematic' is placed by its transform, and set 'dynamic' again it falls from there, keeping its last kinematic step's velocity" }
@@ -11,5 +11,5 @@ linear_damping = { type = "f32", default = 0.0, min = 0.0, description = "Linear
 angular_damping = { type = "f32", default = 0.0, min = 0.0, description = "Angular velocity damping" }
 gravity_scale = { type = "f32", default = 1.0, description = "Gravity multiplier (0 = no gravity)" }
 mode_2d = { type = "bool", default = false, description = "Constrain to XY plane (Z=0, Z-rotation only)" }
-ccd = { type = "bool", default = false, description = "Continuous collision detection: sweep the body's path each step so it can't pass through a collider thinner than one step's travel (a bullet, a dropped coin, a fast marble). Costs shape casts and substeps for this body when it moves fast; leave off for bodies that never outrun their thinnest wall" }
-soft_ccd = { type = "f32", default = 0.0, min = 0.0, description = "Soft CCD: metres ahead of the body that contacts are predicted (0 = off). Cheaper than `ccd` (no substeps) and enough for moderately fast bodies; too short a distance still tunnels, and a large one widens the broad phase" }
+ccd = { type = "bool", default = false, description = "Continuous collision detection against what moves. A static collider stops every body, however thin it is and however fast the body comes, with this off; on, so does a kinematic or dynamic one (a closing door, another crate) thinner than one step's travel. Costs a sweep for this body when it moves fast" }
+soft_ccd = { type = "f32", default = 0.0, min = 0.0, description = "Over 0, the same as `ccd`. It was a cheaper kind under the engine before Box3D (ADR 0147), in metres, and is kept so scenes that say it still hold" }

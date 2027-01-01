@@ -12,7 +12,7 @@
 // (a lag with a gain of one), the travel turning toward the nose at `grip`
 // with its speed kept, the speed along the nose eased toward cruise at
 // `acceleration`, then `x + v dt` and the nose turned by the rate, as
-// Rapier integrates them. And the roll rate likewise about the nose. Each
+// physics integrates them. And the roll rate likewise about the nose. Each
 // frame the craft must be where that sum says, and at the end:
 //   - a loop held 4 s at 90 degrees a second leaves the nose level and on
 //     its heading, and a roll held 2 s at 180 leaves the wings level;

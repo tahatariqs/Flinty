@@ -2,9 +2,9 @@
 
 > **Package:** `flight`, a feature package: a game has `flight_controller`, `flight_input`, `flight_state`, `flight_camera` and the `flight` script module only when its `[packages]` lists `flight = "*"` ([Packages](packages.md)). It requires the `physics` package, whose `rigidbody` and `collider` carry it.
 
-A craft is a body that flies with six degrees of freedom: it pitches, yaws and rolls about its own axes, and it moves forward, sideways and up and down along them. It is a dynamic `rigidbody` with a `collider` and a `flight_controller`. Once each fixed physics step the `flight` package works out the velocity and the spin the controls ask for and sets them on the body; Rapier's step then moves it. The model is arcade: turn rates, a grip that turns the travel to follow the nose, and a throttle that asks for a speed. There is no lift, drag or stall.
+A craft is a body that flies with six degrees of freedom: it pitches, yaws and rolls about its own axes, and it moves forward, sideways and up and down along them. It is a dynamic `rigidbody` with a `collider` and a `flight_controller`. Once each fixed physics step the `flight` package works out the velocity and the spin the controls ask for and sets them on the body; the physics step then moves it. The model is arcade: turn rates, a grip that turns the travel to follow the nose, and a throttle that asks for a speed. There is no lift, drag or stall.
 
-The package sets the body's velocity, so it isn't kinematic, and it doesn't push it with forces. Setting the velocity makes the model exact: a loop held for its time comes back level, where the model's own sum says, to a fraction of a millimetre. The body stays dynamic, so Rapier's solver keeps it out of walls, and the package turns on its continuous collision detection so a craft at boost speed can't pass through a thin wall between two steps. It also pushes other bodies and is pushed by them, and physics draws it between steps at any frame rate. A kinematic body would have needed its own sweep against the world, which Rapier gives a dynamic body for free. Forces would have made every rate and speed depend on the body's mass and inertia.
+The package sets the body's velocity, so it isn't kinematic, and it doesn't push it with forces. Setting the velocity makes the model exact: a loop held for its time comes back level, where the model's own sum says, to a fraction of a millimetre. The body stays dynamic, so the solver keeps it out of walls, and the package turns on its continuous collision detection so a craft at boost speed can't pass through a thin wall between two steps. It also pushes other bodies and is pushed by them, and physics draws it between steps at any frame rate. A kinematic body would have needed its own sweep against the world, which physics gives a dynamic body for free. Forces would have made every rate and speed depend on the body's mass and inertia.
 
 ## A Craft in a Scene
 
@@ -43,7 +43,7 @@ flowchart TB
         direction TB
         rd["the tuning and flight_input are read<br/>a steer toward a point becomes a stick"] --> md["the turn rates ease toward the stick's<br/>the travel turns toward the nose<br/>the speed eases toward the throttle's"]
         md --> set["the body's velocity and spin are set"]
-        set --> rp["Rapier integrates the body<br/>and keeps it out of the walls"]
+        set --> rp["Physics integrates the body<br/>and keeps it out of the walls"]
         rp --> cam["the flight camera takes a step"]
     end
     pre["PreScripts<br/>flight_state written from the last step<br/>a player's actions and pointer written to flight_input"] --> scr["scripts run<br/>they read flight_state<br/>and write flight_input"]

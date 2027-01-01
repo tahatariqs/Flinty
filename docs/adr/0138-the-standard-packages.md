@@ -527,6 +527,9 @@ alone). Vehicle gains `[requires] physics` with #1617.
   `flint_audio::player::audio(&mut ctx.resources)`. No game uses it outside
   this repository (Float, FlintKart and Kandinski have no Rust of their own
   outside `engine/`), so it gets a changelog line and no forwarding field.
+- Since then: Physics is Box3D since [ADR
+  0147](0147-box3d-in-place-of-rapier.md): the stages are the same,
+  `Integrate` stepping it.
 
 ## Measured
 
