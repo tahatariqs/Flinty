@@ -1,9 +1,9 @@
 //! Joint behaviour tests (ADR 0069): hinge, prismatic, spherical, lifecycle.
 
+use crate::engine::prelude::{Isometry, Vector};
 use crate::PhysicsSystem;
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
-use rapier3d::prelude::JointAxis;
 
 const DT: f64 = 1.0 / 60.0;
 
@@ -195,16 +195,16 @@ fn prismatic_settles_at_target_respects_limits_and_updates_in_place() {
     let handle = sys.sync.get_joint_handle(block).unwrap();
     let motor = sys
         .physics_world
-        .impulse_joint_set
+        .joint_set
         .get(handle)
         .unwrap()
         .data
-        .motor(JointAxis::LinX)
+        .motor
         .unwrap();
     assert!(
-        (motor.target_pos - 5.0).abs() < 1e-5,
+        (motor.target - 5.0).abs() < 1e-5,
         "target pushed: {}",
-        motor.target_pos
+        motor.target
     );
     let p = world_pos(&world, block);
     assert!(
@@ -364,8 +364,8 @@ fn jointed_child_follows_kinematic_parent_after_resting() {
     let mut sys = PhysicsSystem::new();
 
     // A scripted (kinematic) base with a sprung hinge child that has nothing to
-    // do: after a few seconds Rapier would put the child to sleep, and moving
-    // the base would then leave it behind. Jointed bodies may not sleep.
+    // do: it goes to sleep, and moving the base must wake it, not leave it
+    // behind.
     let base = body(
         &mut world,
         "base",
@@ -650,10 +650,8 @@ fn jointed_child_keeps_up_with_a_fast_kinematic_parent() {
     let mut world = FlintWorld::new();
     let mut sys = PhysicsSystem::new();
 
-    // Rapier's TGS solver substeps the dynamic body but solves each substep
-    // against the kinematic body's start-of-step pose, so with n substeps a
-    // jointed child trails a scripted parent by (n-1)/n of the parent's step
-    // travel: 0.22 m at 18 m/s. Flint runs one substep so the child keeps up.
+    // A step's sub-steps move the scripted parent along with the child, so
+    // the child keeps up at 18 m/s, 0.3 m a step.
     let base = body(
         &mut world,
         "base",
@@ -718,10 +716,9 @@ fn jointed_child_stays_anchored_on_a_curved_kinematic_path() {
     let mut sys = PhysicsSystem::new();
 
     // root (scripted) -> base (kinematic) -> pod hinged at the base origin.
-    // Drive straight at 18 m/s, then turn at 60 deg/s. Rapier matches the
-    // pod's velocity to the base's start-of-step tangent, so on the arc the
-    // anchors separate a few mm per step and the joint never sees it; the
-    // post-step projection keeps the pod on the base.
+    // Drive straight at 18 m/s, then turn at 60 deg/s. A joint is
+    // soft, so on the arc the anchors come a little apart; the post-step
+    // projection keeps the pod on the base.
     let root = world.spawn("root").unwrap();
     world
         .set_component(
@@ -1040,12 +1037,9 @@ fn prismatic_child_stays_put_under_ragged_frame_times() {
 /// round a circle while its pitch sweeps through 180 deg with a wrapped motor
 /// target. Every step the pod's pose must stay finite and near the body.
 ///
-/// Reproduced the trick bench's vanishing pod before the guard in
-/// `project_kinematic_joints`: Rapier's angular motor takes
-/// `asin(rel_quat.imag[axis])` with no clamp, and once the hinge twist is
-/// near 180 deg a relative quaternion whose norm has drifted a few 1e-6 over
-/// 1.0 (kinematic re-seating + turning) gives asin(1.00001) = NaN, which the
-/// solver writes into the child body's pose and velocity for good.
+/// The trick bench's vanishing pod: an angle taken from a turn near 180
+/// deg, whose quaternion's norm had drifted a few 1e-6 over 1.0, was NaN for
+/// the engine physics had before Box3D, and the pod was gone for good.
 #[test]
 fn pod_hinge_stays_finite_under_turning_pitching_kinematic_parent() {
     let mut world = FlintWorld::new();
@@ -1184,7 +1178,7 @@ fn pod_hinge_stays_finite_under_turning_pitching_kinematic_parent() {
     }
 }
 
-/// A jointed child whose pose has gone non-finite (Rapier motor asin overflow)
+/// A jointed child whose pose has gone non-finite
 /// is re-seated on its parent at the motor target with zero velocity instead
 /// of staying NaN for the rest of the session.
 #[test]
@@ -1237,8 +1231,8 @@ fn non_finite_jointed_child_is_reseated_at_motor_target() {
     let h = sys.sync.body_map[&arm];
     let nan = f32::NAN;
     let b = sys.physics_world.get_rigid_body_mut(h).unwrap();
-    b.set_position(rapier3d::na::Isometry3::translation(nan, nan, nan), true);
-    b.set_linvel(rapier3d::na::Vector3::new(nan, nan, nan), true);
+    b.set_position(Isometry::translation(nan, nan, nan), true);
+    b.set_linvel(Vector::new(nan, nan, nan), true);
     sys.step(&mut world, DT);
 
     let p = world.get_world_position(arm).unwrap();

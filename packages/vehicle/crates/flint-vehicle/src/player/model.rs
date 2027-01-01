@@ -1,25 +1,24 @@
-//! The handling model (ADR 0140 decision 1): Rapier's
-//! `DynamicRayCastVehicleController` carries and drives the body, and the
-//! arcade assists pull it toward a kart's handling. Every assist is a
+//! The handling model (ADR 0140 decision 1): wheels that are rays
+//! ([`RaycastVehicle`]) carry and drive the body, and the arcade assists
+//! pull it toward a kart's handling. Every assist is a
 //! `vehicle` field whose value 0 turns it off; with all of them at 0 it is a
 //! plain raycast car.
 //!
 //! The numbers and their shapes come from the prototype the ADR measured
 //! (`proto/vehicle-1627`, `tools/vehicle-proto/`): a kart faces -Z, its
-//! wheels' axles are +X and their rays -Y, Rapier's forward axis is index 2,
+//! wheels' axles are +X and their rays -Y, its length is the body's Z,
 //! and the steering angle is `-steer x max_angle`.
 //!
 //! One [`Vehicle`] is one entity's: its wheels, its controller once its
 //! body exists, and what the last step saw, which the frame's stages hand
 //! to scripts ([`Snapshot`], [`WheelSeen`]).
 
+use super::raycast::{RaycastVehicle, WheelTuning};
 use crate::{VEHICLE, VEHICLE_INPUT, VEHICLE_WHEEL};
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
-use flint_physics::rapier::control::{DynamicRayCastVehicleController, WheelTuning};
-use flint_physics::rapier::parry::query as parry_query;
-use flint_physics::rapier::prelude::nalgebra::{Unit, UnitQuaternion};
-use flint_physics::rapier::prelude::*;
+use flint_physics::engine::prelude::nalgebra::{Unit, UnitQuaternion};
+use flint_physics::engine::prelude::*;
 use flint_physics::PhysicsSystem;
 
 type V3 = Vector<Real>;
@@ -279,7 +278,7 @@ impl Default for WheelSeen {
 pub struct Vehicle {
     pub entity: EntityId,
     pub wheels: Vec<WheelSpec>,
-    controller: Option<DynamicRayCastVehicleController>,
+    controller: Option<RaycastVehicle>,
     /// The mass properties last set on the body (mass, centre, box).
     mass_set: Option<(f32, [f32; 3], [f32; 3])>,
     /// The steering as it follows the input at `steer_response`.
@@ -353,10 +352,9 @@ impl Vehicle {
     }
 
     fn make_controller(&mut self, body: RigidBodyHandle, tuning: &Tuning) {
-        let mut controller = DynamicRayCastVehicleController::new(body);
-        // A vehicle faces -Z: Rapier's forward is the body's Z axis, and a
-        // wheel's +X axle with its -Y ray drives along -Z
-        controller.index_forward_axis = 2;
+        let mut controller = RaycastVehicle::new(body);
+        // A vehicle faces -Z: a wheel's +X axle with its -Y ray drives
+        // along -Z
         let wheel_tuning = wheel_tuning(tuning);
         for w in &self.wheels {
             let [x, y, z] = w.attach;
@@ -372,8 +370,8 @@ impl Vehicle {
         self.controller = Some(controller);
     }
 
-    /// One fixed step of `dt` seconds: the wheels set from `input`, Rapier's
-    /// raycast vehicle updated against the last step's colliders (its own
+    /// One fixed step of `dt` seconds: the wheels set from `input`, the
+    /// raycast wheels updated against the last step's colliders (its own
     /// body's left out), then the assists, the modifiers, the drag and the
     /// push applied as impulses that the step about to run integrates.
     /// `false` when the body doesn't exist yet.
@@ -543,7 +541,7 @@ impl Vehicle {
             };
         }
 
-        // Rapier's raycast wheels, against the last step's colliders, the
+        // The raycast wheels, against the last step's colliders, the
         // vehicle's own body and every sensor left out, and the walls a
         // pivoting vehicle's wheels swing into
         let filter = QueryFilter::default()
@@ -561,8 +559,8 @@ impl Vehicle {
             filter.predicate(&not_a_wall)
         };
         {
-            let sets = physics.rapier_mut();
-            controller.update_vehicle(dt, sets.bodies, sets.colliders, sets.queries, filter);
+            let parts = physics.parts_mut();
+            controller.update_vehicle(dt, parts.bodies, parts.colliders, &parts.queries, filter);
         }
 
         // What each wheel saw, the last step's kept for the frames between
@@ -616,11 +614,11 @@ impl Vehicle {
         // The assists, the modifiers, the drag and the push
         let inertia = {
             let b = &physics.bodies()[handle];
-            b.mass_properties().local_mprops.principal_inertia()
+            b.mass_properties().principal_inertia()
         };
         let mut yaw_target = 0.0;
         let body = &mut physics.bodies_mut()[handle];
-        body.wake_up(true);
+        body.wake_up();
         let fwd_flat = V3::new(fwd.x, 0.0, fwd.z);
         let fwd_flat = if fwd_flat.norm() > 1e-4 {
             fwd_flat.normalize()
@@ -814,7 +812,7 @@ fn yaw_assist(
     target.to_degrees()
 }
 
-/// Rapier's wheel tuning from the vehicle's.
+/// A wheel's tuning from the vehicle's.
 fn wheel_tuning(t: &Tuning) -> WheelTuning {
     WheelTuning {
         suspension_stiffness: t.suspension_stiffness,
@@ -889,8 +887,8 @@ fn walls_under_wheels(
     wheels: &[WheelSpec],
     filter: QueryFilter,
 ) -> Vec<ColliderHandle> {
-    let (bodies, colliders) = (physics.bodies(), physics.colliders());
-    let Some(body) = bodies.get(handle) else {
+    let colliders = physics.colliders();
+    let Some(body) = physics.bodies().get(handle) else {
         return Vec::new();
     };
     let up = body.rotation() * V3::y();
@@ -901,7 +899,7 @@ fn walls_under_wheels(
         let longest = w.rest_length + w.radius;
         let hit = physics
             .queries()
-            .cast_ray_and_get_normal(bodies, colliders, &ray, longest, true, filter);
+            .cast_ray_and_get_normal(colliders, &ray, longest, true, filter);
         if let Some((collider, hit)) = hit {
             if hit.time_of_impact > 0.0 && hit.normal.dot(&up) > WALL_UP {
                 stood_on.push(collider);
@@ -918,8 +916,8 @@ fn walls_under_wheels(
 /// far off it is, the normal there (pointing at the chassis) and which.
 /// From the last step's colliders, as the wheels' rays are, by a query of
 /// its own within `CONTACT_REACH`; written before
-/// `PhysicsSystem::contacts_of` (#1649), which lists only the pairs Rapier
-/// holds an active contact for.
+/// `PhysicsSystem::contacts_of` (#1649), which lists only the pairs the
+/// simulation holds a contact for.
 fn each_touch(
     physics: &PhysicsSystem,
     handle: RigidBodyHandle,
@@ -939,21 +937,21 @@ fn each_touch(
         let aabb = mine.compute_aabb().loosened(CONTACT_REACH);
         physics
             .queries()
-            .colliders_with_aabb_intersecting_aabb(&aabb, |other| {
+            .colliders_with_aabb_intersecting_aabb(colliders, &aabb, |other| {
                 let Some(theirs) = colliders.get(*other) else {
                     return true;
                 };
                 if theirs.parent() == Some(handle) || theirs.is_sensor() {
                     return true;
                 }
-                if let Ok(Some(c)) = parry_query::contact(
+                if let Some(c) = contact(
                     mine.position(),
                     mine.shape(),
                     theirs.position(),
                     theirs.shape(),
                     CONTACT_REACH,
                 ) {
-                    touch(c.dist, -c.normal1.into_inner(), *other);
+                    touch(c.dist, -c.normal1, *other);
                 }
                 true
             });
@@ -969,7 +967,7 @@ pub fn wheel_pose(spec: &WheelSpec, seen: &WheelSeen) -> ([f32; 3], [f32; 4]) {
 /// [`wheel_pose`] for a frame drawn `alpha` of a step after the last step
 /// (#1683): the spring's length, the steering and the spin blended from
 /// what the step before saw (`was`), as physics draws the chassis between
-/// its steps, so a wheel turns and travels on every frame at 144 Hz. Rapier's
+/// its steps, so a wheel turns and travels on every frame at 144 Hz. A wheel's
 /// spin is an angle it keeps adding to, so the blend never turns the long
 /// way round.
 pub fn wheel_pose_between(

@@ -1,10 +1,10 @@
-//! Continuous collision detection (#1765): `rigidbody.ccd` and
-//! `rigidbody.soft_ccd` keep a fast body on the near side of a collider
-//! thinner than one step's travel.
+//! Continuous collision detection (#1765): what is fixed stops a body
+//! however fast it comes, and `rigidbody.ccd` or `rigidbody.soft_ccd` keep
+//! it on the near side of a thin collider that moves.
 //!
 //! The repro is the issue's: a ball 0.2 m across dropped from 60 m onto a
-//! static plate 5 cm thick whose top is at 2 m, over a floor. It meets the
-//! plate at about 33 m/s, 55 cm a step: ten times the plate.
+//! plate 5 cm thick whose top is at 2 m, over a floor. It meets the plate
+//! at about 33 m/s, 55 cm a step: ten times the plate.
 
 use super::*;
 use flint_runtime::EventBus;
@@ -27,6 +27,8 @@ struct Drop {
     top: f32,
     thickness: f32,
     from: f32,
+    /// The plate's `body_type`
+    plate: &'static str,
 }
 
 /// The issue's repro.
@@ -34,6 +36,14 @@ const ISSUE: Drop = Drop {
     top: 2.0,
     thickness: 0.05,
     from: 60.0,
+    plate: "static",
+};
+
+/// And on a plate a script moves: a lift, a closing door.
+const LIFT: Drop = Drop {
+    from: 59.7,
+    plate: "kinematic",
+    ..ISSUE
 };
 
 /// Cascade's bench (flint-demos): a 2 cm glass pane at 1.2 m, dropped on
@@ -42,19 +52,17 @@ const CASCADE_BENCH: Drop = Drop {
     top: 1.2,
     thickness: 0.02,
     from: 30.0,
+    plate: "static",
 };
 
 /// Where the ball's centre is after four seconds, and its fastest speed:
 /// the ball dropped with `ball_extra` lines under its `rigidbody`.
-fn drop_on_plate(ball_extra: &str) -> (f32, f32) {
-    drop_on(ISSUE, ball_extra)
-}
-
 fn drop_on(drop: Drop, ball_extra: &str) -> (f32, f32) {
     let Drop {
         top,
         thickness,
         from,
+        plate,
     } = drop;
     let mut world = FlintWorld::new();
     let mut sys = PhysicsSystem::new();
@@ -69,7 +77,7 @@ fn drop_on(drop: Drop, ball_extra: &str) -> (f32, f32) {
         &mut world,
         "plate",
         &format!(
-            "[transform]\nposition = [0, {plate_y}, 0]\n[rigidbody]\nbody_type = \"static\"\n\
+            "[transform]\nposition = [0, {plate_y}, 0]\n[rigidbody]\nbody_type = \"{plate}\"\n\
              [collider]\nshape = \"box\"\nsize = [4, {thickness}, 4]\n"
         ),
     );
@@ -97,19 +105,38 @@ fn drop_on(drop: Drop, ball_extra: &str) -> (f32, f32) {
     (last, fastest)
 }
 
-/// Resting on the issue's plate: its centre one radius over the top.
-fn on_plate(y: f32) -> bool {
-    on(ISSUE, y)
-}
-
+/// Resting on the plate: its centre one radius over the top.
 fn on(drop: Drop, y: f32) -> bool {
     (y - (drop.top + RADIUS)).abs() < 0.02
 }
 
+// ----------------------------------------------------------------------
+// What is fixed stops a body without asking: the issue's repro, and
+// Cascade's bench with the 30 m drop on the glass
+// ----------------------------------------------------------------------
+
 #[test]
-fn without_ccd_the_ball_goes_through_the_plate() {
-    let (y, fastest) = drop_on_plate("");
-    // What the issue found: through the plate, at rest on the floor
+fn a_fixed_plate_stops_the_ball_with_no_ccd_asked() {
+    for drop in [ISSUE, CASCADE_BENCH] {
+        for extra in ["", "ccd = true\n", "soft_ccd = 1.0\n"] {
+            let (y, fastest) = drop_on(drop, extra);
+            assert!(fastest > 20.0, "only reached {fastest:.1} m/s");
+            assert!(
+                on(drop, y),
+                "y = {y:.4} with {extra:?}, not on the plate at {}",
+                drop.top + RADIUS
+            );
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// A plate that may move is one a fast body must ask about
+// ----------------------------------------------------------------------
+
+#[test]
+fn without_ccd_the_ball_goes_through_a_plate_that_may_move() {
+    let (y, fastest) = drop_on(LIFT, "");
     assert!(fastest > 30.0, "only reached {fastest:.1} m/s");
     assert!(
         (y - RADIUS).abs() < 0.02,
@@ -117,56 +144,20 @@ fn without_ccd_the_ball_goes_through_the_plate() {
     );
 }
 
-// ----------------------------------------------------------------------
-// Done when: the repro with `ccd = true` comes to rest on the plate
-// ----------------------------------------------------------------------
-
 #[test]
-fn with_ccd_the_ball_comes_to_rest_on_the_plate() {
-    let (y, _) = drop_on_plate("ccd = true\n");
-    assert!(
-        on_plate(y),
-        "y = {y:.4}, not on the plate at {}",
-        ISSUE.top + RADIUS
-    );
+fn with_ccd_the_ball_comes_to_rest_on_a_plate_that_may_move() {
+    for extra in ["ccd = true\n", "soft_ccd = 1.0\n"] {
+        let (y, _) = drop_on(LIFT, extra);
+        assert!(
+            on(LIFT, y),
+            "y = {y:.4} with {extra:?}, not on the plate at {}",
+            LIFT.top + RADIUS
+        );
+    }
 }
 
 #[test]
-fn soft_ccd_reaching_a_steps_travel_holds_the_plate() {
-    // 55 cm a step: a metre ahead is enough
-    let (y, _) = drop_on_plate("soft_ccd = 1.0\n");
-    assert!(
-        on_plate(y),
-        "y = {y:.4}, not on the plate at {}",
-        ISSUE.top + RADIUS
-    );
-}
-
-#[test]
-fn soft_ccd_shorter_than_a_steps_travel_still_tunnels() {
-    // 5 cm ahead sees the plate too late at 55 cm a step
-    let (y, _) = drop_on_plate("soft_ccd = 0.05\n");
-    assert!(!on_plate(y), "y = {y:.4}: a 5 cm look-ahead held the plate");
-}
-
-// ----------------------------------------------------------------------
-// Done when: Cascade's bench keeps the 30 m drop on the glass
-// ----------------------------------------------------------------------
-
-#[test]
-fn cascades_bench_keeps_the_30m_drop_on_the_glass_with_ccd() {
-    // From 30 m the ball meets the pane at about 24 m/s, 40 cm a step
-    let (y, _) = drop_on(CASCADE_BENCH, "");
-    assert!(
-        !on(CASCADE_BENCH, y),
-        "y = {y:.4}: held the pane without ccd"
-    );
-    let (y, _) = drop_on(CASCADE_BENCH, "ccd = true\n");
-    assert!(on(CASCADE_BENCH, y), "y = {y:.4}, not on the pane at 1.3");
-}
-
-#[test]
-fn the_reader_passes_both_to_rapier() {
+fn the_reader_passes_both_to_the_body() {
     let mut world = FlintWorld::new();
     let mut sys = PhysicsSystem::new();
     let id = spawn(

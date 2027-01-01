@@ -22,7 +22,7 @@ use super::{own_modules, FixedCtx, Lasts, SceneCtx, Stage, StageCtx, Subsystem};
 use crate::player_app::PlayerApp;
 use flint_core::project::{SchemaDirs, SchemaSource};
 use flint_core::vfs::{self, MemorySource};
-use flint_physics::rapier::math::Vector;
+use flint_physics::engine::prelude::Vector;
 use std::sync::Arc;
 
 /// The toy's subsystem's name, as its package registers it (#2204).
@@ -173,7 +173,7 @@ impl Subsystem for Toy {
     }
 
     /// The spring's pull, from where the body is at this step, as an
-    /// impulse of the step's length: Rapier's step, right after, integrates
+    /// impulse of the step's length: physics' step, right after, integrates
     /// it.
     fn fixed_update(&mut self, ctx: &mut FixedCtx) {
         self.steps += 1;

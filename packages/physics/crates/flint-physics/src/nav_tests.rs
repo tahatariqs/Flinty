@@ -37,9 +37,9 @@ fn wall(world: &mut FlintWorld, name: &str, at: [f32; 2], size: [f32; 2]) {
     spawn(world, name, &text);
 }
 
-/// The physics of `world`, stepped once: a grid keeps its own query
-/// pipeline, but the tests' own rays (`assert_clear`, `assert_follows`)
-/// see only what a step has put in Rapier's.
+/// The physics of `world`, stepped once: a grid keeps its own tree of
+/// what is fixed, but the tests' own rays (`assert_clear`, `assert_follows`)
+/// see only what a step has put in the world's.
 fn ready(world: &mut FlintWorld) -> PhysicsSystem {
     let mut sys = PhysicsSystem::new();
     sys.initialize(world).unwrap();

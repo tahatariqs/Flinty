@@ -745,8 +745,7 @@ fn declare_physics_2d(m: &mut Module<'_>) {
     .run(|call, (x, y, w, h)| match physics(call) {
         Some(p) => {
             let hits = p.overlap_rect(x as f32, y as f32, w as f32, h as f32);
-            // Rapier answers in its own order, which follows body insertion
-            // (hash order, #688): the same contract as every entity list.
+            // The trees answer in their own order (#688): the same contract as every entity list.
             let hits = match call.world() {
                 Ok(world) => world.in_name_order(hits),
                 Err(_) => hits,

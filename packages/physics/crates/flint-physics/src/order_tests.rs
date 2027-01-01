@@ -1,8 +1,8 @@
 //! A scene's simulation is the same every load (#688).
 //!
-//! Bodies are given to Rapier in the order `entities_with_component` walks
+//! Bodies are given to Box3D in the order `entities_with_component` walks
 //! them. That walk was a `HashSet`, so two loads of one scene could hand
-//! Rapier its bodies in two orders, and a pile's solver results (contacts
+//! it its bodies in two orders, and a pile's solver results (contacts
 //! are solved in that order) could differ from run to run. The walk is in id
 //! order now and a scene's ids come from its names, so a pile loaded twice
 //! settles to the same bits.

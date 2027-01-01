@@ -1,7 +1,7 @@
 //! The toy package's player part: what a launcher lists.
 
 use crate::TOY_SPRING;
-use flint_physics::rapier::math::Vector;
+use flint_physics::engine::prelude::Vector;
 use flint_package::{FixedCtx, Lasts, Package, Registry, SceneCtx, Stage, StageCtx, Subsystem};
 use flint_script::api::builder::kind::Int;
 use flint_script::api::Module;
@@ -90,7 +90,7 @@ impl Subsystem for Springs {
     }
 
     /// Each spring's pull, from where its body is at this step, as an
-    /// impulse of the step's length: Rapier's step, right after, integrates
+    /// impulse of the step's length: physics' step, right after, integrates
     /// it (ADR 0137 section 3a).
     fn fixed_update(&mut self, ctx: &mut FixedCtx) {
         self.steps += 1;

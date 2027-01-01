@@ -3,7 +3,7 @@
 //! counts the F3 Physics panel prints. A collider and its drawing can
 //! differ (a swept track whose collider became a box, a cylinder drawn
 //! from its base and collided round its centre); these lines are the
-//! collider, drawn where Rapier has it.
+//! collider, drawn where the simulation has it.
 //!
 //! The lines are the frame's world lines (ADR 0083): depth-tested, so a
 //! collider inside its mesh is hidden where the mesh is in front.
@@ -18,10 +18,10 @@
 //! | a joint | purple: each body's centre to its anchor, a cross at each anchor, the free axis of a hinge or slider, and the gap when the two anchors drift apart |
 //! | a contact | vermillion: a cross at the point, a tick along the normal |
 
+use crate::engine::joint::{Joint, JointKind};
+use crate::engine::prelude::*;
 use crate::PhysicsSystem;
 use flint_core::world_line::WorldLine;
-use rapier3d::parry::shape::{Shape, TypedShape};
-use rapier3d::prelude::*;
 use std::collections::HashSet;
 
 /// Display-space (sRGB) colours, the HUD's space (Okabe-Ito's blue and
@@ -99,7 +99,7 @@ pub struct PhysicsStats {
     /// Collider pairs touching this step, and their solver's points.
     pub contact_pairs: usize,
     pub contact_points: usize,
-    /// The last step's time in Rapier, in milliseconds (`None` before the
+    /// The last step's time in Box3D, in milliseconds (`None` before the
     /// first), and how many steps the world has taken.
     pub step_ms: Option<f32>,
     pub steps: u64,
@@ -115,7 +115,7 @@ impl PhysicsSystem {
         let mut stats = PhysicsStats {
             colliders: w.collider_set.len(),
             sensors: w.collider_set.iter().filter(|(_, c)| c.is_sensor()).count(),
-            joints: w.impulse_joint_set.len() + w.multibody_joint_set.iter().count(),
+            joints: w.joint_set.len(),
             step_ms: self.last_step_ms,
             steps: self.steps_taken,
             gravity: [w.gravity.x, w.gravity.y, w.gravity.z],
@@ -137,21 +137,17 @@ impl PhysicsSystem {
                 }
             }
         }
-        for pair in w.narrow_phase.contact_pairs() {
-            if pair.has_any_active_contact {
-                stats.contact_pairs += 1;
-                stats.contact_points += pair
-                    .manifolds
-                    .iter()
-                    .map(|m| m.data.solver_contacts.len())
-                    .sum::<usize>();
-            }
-        }
+        let mut last = None;
+        w.solver.each_contact_point(|a, b, _, _, _| {
+            stats.contact_points += 1;
+            stats.contact_pairs += usize::from(last != Some((a, b)));
+            last = Some((a, b));
+        });
         stats
     }
 
     /// The physics view's lines (#1770), added to `out`: the parts `parts`
-    /// asks for, in world space as Rapier has them now.
+    /// asks for, in world space as the last step left them.
     pub fn debug_lines(&self, parts: ViewParts, out: &mut Vec<WorldLine>) -> Drawn {
         let before = out.len();
         let w = &self.physics_world;
@@ -174,7 +170,7 @@ impl PhysicsSystem {
             }
         }
         if parts.joints {
-            for (_, joint) in w.impulse_joint_set.iter() {
+            for (_, joint) in w.joint_set.iter() {
                 let (Some(b1), Some(b2)) = (
                     w.rigid_body_set.get(joint.body1),
                     w.rigid_body_set.get(joint.body2),
@@ -186,18 +182,10 @@ impl PhysicsSystem {
             }
         }
         if parts.contacts {
-            for pair in w.narrow_phase.contact_pairs() {
-                if !pair.has_any_active_contact {
-                    continue;
-                }
-                for manifold in &pair.manifolds {
-                    let n = manifold.data.normal;
-                    for contact in &manifold.data.solver_contacts {
-                        contact_lines(out, contact.point, n);
-                        drawn.contacts += 1;
-                    }
-                }
-            }
+            w.solver.each_contact_point(|_, _, point, normal, _| {
+                contact_lines(out, point, normal);
+                drawn.contacts += 1;
+            });
         }
         drawn.segments = out.len() - before;
         drawn
@@ -335,11 +323,11 @@ fn cylinder_lines(pen: &mut Pen, pose: &Isometry<Real>, half_height: f32, radius
 }
 
 /// `shape` at `pose`, as lines.
-fn shape_lines(pen: &mut Pen, pose: &Isometry<Real>, shape: &dyn Shape) {
+fn shape_lines(pen: &mut Pen, pose: &Isometry<Real>, shape: &Shape) {
     pen.phase = 0.0;
     let origin = Point::origin();
-    match shape.as_typed_shape() {
-        TypedShape::Ball(ball) => {
+    match shape {
+        Shape::Ball(ball) => {
             let r = ball.radius;
             for plane in [
                 (Vector::x(), Vector::y()),
@@ -349,17 +337,13 @@ fn shape_lines(pen: &mut Pen, pose: &Isometry<Real>, shape: &dyn Shape) {
                 pen.ring(pose, origin, plane, r, 1.0);
             }
         }
-        TypedShape::Cuboid(cuboid) => box_lines(pen, pose, origin, cuboid.half_extents),
-        TypedShape::RoundCuboid(round) => {
-            let h = round
-                .inner_shape
-                .half_extents
-                .add_scalar(round.border_radius);
-            box_lines(pen, pose, origin, h);
-        }
-        TypedShape::Capsule(capsule) => {
-            let (a, b, r) = (capsule.segment.a, capsule.segment.b, capsule.radius);
-            let d = (b - a).try_normalize(1.0e-6).unwrap_or_else(Vector::y);
+        Shape::Cuboid(cuboid) => box_lines(pen, pose, origin, cuboid.half_extents),
+        Shape::Capsule(capsule) => {
+            let (d, r) = (Vector::y(), capsule.radius);
+            let (a, b) = (
+                origin - d * capsule.half_height(),
+                origin + d * capsule.half_height(),
+            );
             let (u, v) = across(d);
             pen.ring(pose, a, (u, v), r, 1.0);
             pen.ring(pose, b, (u, v), r, 1.0);
@@ -372,37 +356,10 @@ fn shape_lines(pen: &mut Pen, pose: &Isometry<Real>, shape: &dyn Shape) {
                 pen.ring(pose, a, (-side, -d), r, 0.5);
             }
         }
-        TypedShape::Cylinder(cylinder) => {
+        Shape::Cylinder(cylinder) => {
             cylinder_lines(pen, pose, cylinder.half_height, cylinder.radius)
         }
-        TypedShape::RoundCylinder(round) => cylinder_lines(
-            pen,
-            pose,
-            round.inner_shape.half_height + round.border_radius,
-            round.inner_shape.radius + round.border_radius,
-        ),
-        TypedShape::Cone(cone) => {
-            let (hh, r) = (cone.half_height, cone.radius);
-            pen.ring(
-                pose,
-                Point::new(0.0, -hh, 0.0),
-                (Vector::x(), Vector::z()),
-                r,
-                1.0,
-            );
-            let apex = Point::new(0.0, hh, 0.0);
-            for side in [Vector::x(), -Vector::x(), Vector::z(), -Vector::z()] {
-                let s = side * r;
-                pen.local(pose, Point::new(s.x, -hh, s.z), apex);
-            }
-        }
-        TypedShape::Segment(segment) => pen.local(pose, segment.a, segment.b),
-        TypedShape::Triangle(t) => {
-            pen.local(pose, t.a, t.b);
-            pen.local(pose, t.b, t.c);
-            pen.local(pose, t.c, t.a);
-        }
-        TypedShape::TriMesh(mesh) => {
+        Shape::TriMesh(mesh) => {
             let points = mesh.vertices();
             let mut seen = HashSet::new();
             for tri in mesh.indices() {
@@ -413,59 +370,33 @@ fn shape_lines(pen: &mut Pen, pose: &Isometry<Real>, shape: &dyn Shape) {
                 }
             }
         }
-        TypedShape::ConvexPolyhedron(hull) => {
+        Shape::ConvexPolyhedron(hull) => {
             let points = hull.points();
-            for edge in hull.edges() {
-                let [i, j] = [edge.vertices.x, edge.vertices.y];
-                pen.local(pose, points[i as usize], points[j as usize]);
+            for [i, j] in hull.edges() {
+                pen.local(pose, points[i], points[j]);
             }
         }
-        TypedShape::Polyline(polyline) => {
-            let points = polyline.vertices();
-            for [i, j] in polyline.indices() {
-                pen.local(pose, points[*i as usize], points[*j as usize]);
-            }
-        }
-        TypedShape::HeightField(field) => {
-            let (rows, columns) = field.num_cells_ij();
+        Shape::HeightField(field) => {
+            let (columns, rows) = (field.columns() - 1, field.rows() - 1);
             let every = rows.max(columns).div_ceil(HEIGHTFIELD_CELLS).max(1);
-            for i in (0..rows).step_by(every) {
-                for j in (0..columns).step_by(every) {
-                    let (first, second) = field.triangles_at(i, j);
-                    for t in [first, second].into_iter().flatten() {
-                        pen.local(pose, t.a, t.b);
-                        pen.local(pose, t.b, t.c);
-                        pen.local(pose, t.c, t.a);
+            for column in (0..columns).step_by(every) {
+                for row in (0..rows).step_by(every) {
+                    for [a, b, c] in field.triangles_at(column, row) {
+                        pen.local(pose, a, b);
+                        pen.local(pose, b, c);
+                        pen.local(pose, c, a);
                     }
                 }
             }
-        }
-        TypedShape::Compound(compound) => {
-            for (part, shape) in compound.shapes() {
-                shape_lines(pen, &(pose * part), shape.as_ref());
-            }
-        }
-        TypedShape::HalfSpace(half) => {
-            // A plane has no edge: a 4 m square of it about its origin
-            let (u, v) = across(*half.normal);
-            let corners = [u + v, u - v, -u - v, -u + v].map(|c| origin + c * 2.0);
-            for i in 0..4 {
-                pen.local(pose, corners[i], corners[(i + 1) % 4]);
-            }
-        }
-        _ => {
-            // A shape with no drawing of its own: its bounds
-            let aabb = shape.compute_local_aabb();
-            box_lines(pen, pose, aabb.center(), aabb.half_extents());
         }
     }
 }
 
 /// A joint: each body's centre to its anchor, a cross at each anchor, a
 /// hinge's or slider's free axis, and the gap when the anchors part.
-fn joint_lines(out: &mut Vec<WorldLine>, b1: &RigidBody, b2: &RigidBody, joint: &GenericJoint) {
-    let frame1 = b1.position() * joint.local_frame1;
-    let frame2 = b2.position() * joint.local_frame2;
+fn joint_lines(out: &mut Vec<WorldLine>, b1: &RigidBody, b2: &RigidBody, joint: &Joint) {
+    let frame1 = b1.position() * joint.frame1;
+    let frame2 = b2.position() * joint.frame2;
     let anchor1 = Point::from(frame1.translation.vector);
     let anchor2 = Point::from(frame2.translation.vector);
     let mut pen = Pen {
@@ -483,8 +414,7 @@ fn joint_lines(out: &mut Vec<WorldLine>, b1: &RigidBody, b2: &RigidBody, joint: 
             pen.line(anchor - d, anchor + d);
         }
     }
-    let free = !joint.locked_axes;
-    if free == JointAxesMask::ANG_X || free == JointAxesMask::LIN_X {
+    if matches!(joint.kind, JointKind::Hinge | JointKind::Prismatic) {
         let d = frame1.rotation * Vector::x() * JOINT_AXIS;
         pen.line(anchor1 - d, anchor1 + d);
     }

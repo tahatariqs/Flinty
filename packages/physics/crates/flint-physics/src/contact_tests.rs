@@ -225,11 +225,6 @@ fn contact_cost() {
         bus.drain();
     }
     times.sort_by(f64::total_cmp);
-    let pairs = sys
-        .physics_world
-        .narrow_phase
-        .contact_pairs()
-        .filter(|p| p.has_any_active_contact)
-        .count();
+    let pairs = sys.stats().contact_pairs;
     eprintln!("contact_cost: {pairs} touching pairs, a step {:.1} us (median of 5 x 300; runs {times:.1?})", times[2]);
 }

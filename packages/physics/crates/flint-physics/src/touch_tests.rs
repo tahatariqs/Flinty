@@ -109,38 +109,31 @@ fn a_resting_ball_reads_the_floor_under_it_and_its_weight() {
     assert_eq!(theirs[0].contact.impulse, touch.contact.impulse);
 }
 
-/// A drop, step by step as a package's hook sees it: nothing in the air;
-/// the prediction (impulse 0) in the hook of the step whose solve meets
-/// the floor, which is the step `CollisionStarted` is published after; the
-/// impact's impulse, the event's, in the next step's hook; then the
-/// weight's once it settles.
+/// A drop, step by step as a package's hook sees it: nothing in the air,
+/// nor in the hook of the step that meets the floor, which is the step
+/// `CollisionStarted` is published after; the impact's impulse, the
+/// event's, in the next step's hook; then the weight's once it settles.
 #[test]
-fn a_drop_reads_the_prediction_then_the_hit_then_the_weight() {
+fn a_drop_reads_the_hit_then_the_weight() {
     let mut world = FlintWorld::new();
     let mut sys = PhysicsSystem::new();
     let floor = floor(&mut world);
     let ball = ball(&mut world, 1.0, 0.0, 0.0);
     sys.initialize(&mut world).unwrap();
 
-    let mut predicted_at = None;
     let mut started: Option<(usize, f32)> = None;
     for step in 0..600 {
         let (read, events) = step_reading(&mut sys, &mut world, ball);
-        match (predicted_at, started) {
-            (None, _) if read.is_empty() => {}
-            (None, _) => {
-                assert_eq!(read.len(), 1, "step {step}: {read:?}");
-                assert_eq!(read[0].other, floor);
-                assert_eq!(read[0].contact.impulse, 0.0, "not met yet");
-                predicted_at = Some(step);
-            }
-            (Some(_), None) => panic!("step {step}: predicted, and no event published"),
-            (Some(_), Some((at, hit))) => {
+        match started {
+            None => assert!(read.is_empty(), "step {step}: not met yet: {read:?}"),
+            Some((at, hit)) => {
                 assert_eq!(read.len(), 1, "step {step}: the touch is held: {read:?}");
                 assert_eq!(read[0].other, floor);
                 let got = read[0].contact.impulse;
                 if step == at + 1 {
                     eprintln!("the event read {hit:.4} N s, the next step's hook {got:.4}");
+                    // 1 kg at the 4.4 m/s of a metre's fall
+                    assert!((hit - 4.4).abs() < 0.2, "the hit {hit:.4} N s");
                     assert!(
                         (got - hit).abs() < 1e-5,
                         "the hook read {got:.4} N s where the event said {hit:.4}"
@@ -158,11 +151,6 @@ fn a_drop_reads_the_prediction_then_the_hit_then_the_weight() {
         }
         for event in events {
             if let GameEvent::CollisionStarted { contact, .. } = event {
-                assert_eq!(
-                    predicted_at,
-                    Some(step),
-                    "the hook of the step the event is published after saw the prediction"
-                );
                 started = Some((step, contact.expect("measured").impulse));
             }
         }

@@ -230,7 +230,7 @@ fn each_phase_of_a_headless_frame_is_broken_into_its_systems() {
             .is_some_and(|d| d.ends_with("leave.rhai"))));
         let update = named(&seen, "script::on_update")[0];
         assert!(calls.iter().any(|c| c.depth == update.depth + 1));
-        // The rapier step sits in the fixed update, in the frame's loop
+        // The simulation's step sits in the fixed update, in the frame's loop
         let fixed = named(&seen, "physics::fixed_update")[0];
         let step = named(&seen, "physics::step")[0];
         assert_eq!(step.depth, fixed.depth + 1);

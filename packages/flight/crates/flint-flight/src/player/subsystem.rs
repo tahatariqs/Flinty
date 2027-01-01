@@ -319,7 +319,7 @@ impl Subsystem for Flight {
     }
 
     /// One fixed step: each craft's tuning and input read, its rates and
-    /// velocity set for Rapier's step to integrate (ADR 0137 section 3a).
+    /// velocity set for physics' step to integrate (ADR 0137 section 3a).
     fn fixed_update(&mut self, ctx: &mut FixedCtx) {
         self.steps += 1;
         let dt = ctx.dt as f32;

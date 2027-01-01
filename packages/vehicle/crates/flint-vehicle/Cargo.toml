@@ -3,7 +3,7 @@ name = "flint-vehicle"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The vehicle package (ADR 0140, #1628): raycast-wheel vehicles on a Rapier body with arcade assists, driven each fixed step on the Package API alone"
+description = "The vehicle package (ADR 0140, #1628): raycast-wheel vehicles on a dynamic body with arcade assists, driven each fixed step on the Package API alone"
 publish = false
 
 [features]
@@ -20,7 +20,8 @@ player = [
 # flint-package is the Package API, and lends the egui it builds against
 # (`flint_package::egui`); physics is named directly, since the API names
 # no standard package (#1616): its state is the run's resource
-# (`flint_physics::of_mut`), and Rapier is `flint_physics::rapier`.
+# (`flint_physics::of_mut`), and its bodies and queries are
+# `flint_physics::engine`.
 [dependencies]
 flint-core = { workspace = true }
 flint-package = { workspace = true, optional = true }

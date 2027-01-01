@@ -434,7 +434,7 @@ impl Subsystem for Vehicles {
     }
 
     /// One fixed step: each vehicle's tuning and input read, its wheels and
-    /// assists applied for Rapier's step to integrate (ADR 0137 section 3a).
+    /// assists applied for physics' step to integrate (ADR 0137 section 3a).
     fn fixed_update(&mut self, ctx: &mut FixedCtx) {
         self.steps += 1;
         let dt = ctx.dt as f32;

@@ -59,9 +59,9 @@ pub trait Subsystem: Any {
     /// One fixed physics step ([`Stage::FixedStep`], ADR 0137 section 3a):
     /// once for each step that steps, so twice in a frame at 30 Hz and on
     /// most frames none at 144. It runs at [`StepStage::Forces`]: after the
-    /// character controller and the physics sync-in, before Rapier's step,
+    /// character controller and the physics sync-in, before the simulation's step,
     /// which integrates what it applies. A paused state (one that stops
-    /// physics) skips it, as it skips Rapier, and so does a capture, which
+    /// physics) skips it, as it skips that step, and so does a capture, which
     /// runs no steps.
     fn fixed_update(&mut self, _ctx: &mut FixedCtx) {}
 

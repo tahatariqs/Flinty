@@ -105,25 +105,19 @@ fn set(world: &mut FlintWorld, id: EntityId, component: &str, field: &str, value
 }
 
 // ----------------------------------------------------------------------
-// Rapier sees no pair of two fixed colliders, and a trunk let go still
-// stands on the ground
+// No two fixed colliders are ever a pair, and a trunk let go still stands
+// on the ground
 // ----------------------------------------------------------------------
 
 #[test]
-fn the_forest_and_its_ground_stand_outside_rapiers_broad_phase() {
+fn the_forest_and_its_ground_make_no_pairs() {
     let (mut world, mut sys, _) = forest(400, 0);
     steps(&mut sys, &mut world, 2);
-    let pw = &sys.physics_world;
-    assert_eq!(pw.narrow_phase.contact_pairs().count(), 0);
-    // Every trunk and the ground are fixed: none is in the multi-SAP, and
-    // two fixed colliders are never paired, so nothing is held either
-    // (#1962; before, each trunk's pair with the ground was held)
-    assert_eq!(pw.broad_phase.outside(), 401);
-    assert_eq!(pw.broad_phase.held(), 0);
+    assert_eq!(sys.physics_world.solver.pair_count(), 0);
 }
 
 #[test]
-fn a_ball_among_the_trunks_meets_the_ground_and_a_trunk_outside() {
+fn a_ball_among_the_trunks_meets_the_ground_and_a_trunk() {
     let (mut world, mut sys, balls) = forest(400, 1);
     // A trunk in the ball's way, rolled into: x 20, z 30, as `forest` drops
     // ball0
@@ -137,11 +131,7 @@ fn a_ball_among_the_trunks_meets_the_ground_and_a_trunk_outside() {
     );
     sys.remove_entity(trunk);
     steps(&mut sys, &mut world, 1);
-    let pw = &sys.physics_world;
-    // The ground and the moved trunk stand outside, the ball inside
-    assert_eq!(pw.broad_phase.outside(), 401);
     let ball = sys.body_of(balls[0]).unwrap();
-    let kick = pw.rigid_body_set[ball].colliders()[0];
     let set_v = |sys: &mut PhysicsSystem| {
         let body = &mut sys.physics_world.rigid_body_set[ball];
         body.set_linvel(vector![4.0, 0.0, 0.0], true);
@@ -151,17 +141,7 @@ fn a_ball_among_the_trunks_meets_the_ground_and_a_trunk_outside() {
     let mut touched = Vec::new();
     for _ in 0..60 {
         steps(&mut sys, &mut world, 1);
-        let pw = &sys.physics_world;
-        for pair in pw.narrow_phase.contact_pairs_with(kick) {
-            if pair.has_any_active_contact {
-                let other = if pair.collider1 == kick {
-                    pair.collider2
-                } else {
-                    pair.collider1
-                };
-                touched.push(sys.entity_of_collider(other));
-            }
-        }
+        touched.extend(sys.contacts_of(balls[0]).iter().map(|c| Some(c.other)));
     }
     let ground = world.get_id("terrain");
     let trunk = world.get_id("terrain__pine_0");
@@ -187,7 +167,7 @@ fn a_trunk_made_dynamic_stands_on_the_ground_it_was_held_from() {
         (after.y - before.y).abs() < 0.5,
         "before {before:?}, after {after:?}"
     );
-    assert!(sys.physics_world.narrow_phase.contact_pairs().count() > 0);
+    assert!(!sys.contacts_of(trunk).is_empty());
 }
 
 #[test]
@@ -207,47 +187,37 @@ fn a_ball_rolled_away_from_a_trunk_made_kinematic_leaves_no_pair() {
     let push = |sys: &mut PhysicsSystem, x: f32| {
         sys.physics_world.rigid_body_set[ball].set_linvel(vector![x, 0.0, 0.0], true);
     };
-    let collider = |sys: &PhysicsSystem, body: RigidBodyHandle| {
-        sys.physics_world.rigid_body_set[body].colliders()[0]
-    };
-    let pair = |sys: &PhysicsSystem| {
-        let (a, b) = (
-            collider(sys, ball),
-            collider(sys, sys.body_of(trunk).unwrap()),
-        );
-        sys.physics_world
-            .narrow_phase
-            .contact_pair(a, b)
-            .map(|p| p.has_any_active_contact)
+    let pressed = |sys: &PhysicsSystem| {
+        let touched = sys.contacts_of(balls[0]);
+        touched.iter().any(|c| c.other == trunk)
     };
     // Pressed against the trunk
     for _ in 0..30 {
         push(&mut sys, 3.0);
         steps(&mut sys, &mut world, 1);
     }
-    assert_eq!(pair(&sys), Some(true));
-    // The trunk made kinematic through Rapier, as a package's `rapier_mut`
-    // could, and never moved: it goes inside the multi-SAP, which follows
-    // its pair with the ball from there
+    assert!(pressed(&sys));
+    // The trunk made kinematic by hand, as a package's `bodies_mut` could,
+    // and never moved
     let body = sys.body_of(trunk).unwrap();
     sys.physics_world.rigid_body_set[body]
         .set_body_type(RigidBodyType::KinematicPositionBased, true);
     steps(&mut sys, &mut world, 1);
-    assert_eq!(sys.physics_world.broad_phase.outside(), 100);
     for _ in 0..40 {
         push(&mut sys, -6.0);
         steps(&mut sys, &mut world, 1);
     }
-    // Rolled metres off: the inner phase followed the pair and dropped it
+    // Rolled metres off
     assert!(pose(&sys, balls[0]).translation.x < 17.0);
-    assert_eq!(pair(&sys), None);
+    assert!(!pressed(&sys));
+    // It is on the ground, and nothing else is near anything
+    assert_eq!(sys.physics_world.solver.pair_count(), 1);
 }
 
 #[test]
-fn balls_among_the_trunks_roll_to_the_bit_as_with_rapiers_own_broad_phase() {
-    let run = |plain: bool| {
+fn balls_among_the_trunks_roll_to_the_bit_the_same_every_run() {
+    let run = || {
         let (mut world, mut sys, balls) = forest(900, 6);
-        sys.physics_world.broad_phase.plain = plain;
         let trunk = world.get_id("terrain__pine_120").unwrap();
         let mut path = Vec::new();
         for step in 0..240 {
@@ -263,9 +233,9 @@ fn balls_among_the_trunks_roll_to_the_bit_as_with_rapiers_own_broad_phase() {
         }
         path
     };
-    let (ours, rapiers) = (run(false), run(true));
-    assert_eq!(ours.len(), rapiers.len());
-    for (i, (a, b)) in ours.iter().zip(&rapiers).enumerate() {
+    let (first, again) = (run(), run());
+    assert_eq!(first.len(), again.len());
+    for (i, (a, b)) in first.iter().zip(&again).enumerate() {
         assert_eq!(a, b, "pose {i} differs");
     }
 }
@@ -360,13 +330,13 @@ fn a_rigidbody_added_to_an_old_entity_gets_its_body() {
 /// Each part of a fixed step, in the order `sync_in` and
 /// `step_and_publish` run them.
 const PARTS: [&str; 9] = [
-    "sync_to_rapier",
+    "sync_to_physics",
     "sync_joints",
     "update_bodies",
     "update_kinematic_bodies",
     "update_colliders",
     "update_joint_targets",
-    "rapier step",
+    "box3d step",
     "events",
     "sync_out",
 ];
@@ -381,7 +351,7 @@ fn timed_step(sys: &mut PhysicsSystem, world: &mut FlintWorld) -> [f64; 9] {
         clock = now;
     };
     let (sync, physics) = (&mut sys.sync, &mut sys.physics_world);
-    sync.sync_to_rapier(world, physics);
+    sync.sync_to_physics(world, physics);
     lap(&mut t, 0);
     sync.sync_joints(world, physics);
     lap(&mut t, 1);
@@ -397,11 +367,13 @@ fn timed_step(sys: &mut PhysicsSystem, world: &mut FlintWorld) -> [f64; 9] {
     lap(&mut t, 6);
     // As `step_and_publish` reads them: each event's entity
     for event in physics.drain_collision_events() {
-        let _ = sync.entity_of(event.collider1());
+        if let CollisionEvent::Started(a, ..) = event {
+            let _ = sync.entity_of(a);
+        }
     }
     lap(&mut t, 7);
-    sync.project_kinematic_joints(physics, 1.0 / 60.0);
-    sync.sync_from_rapier(world, physics);
+    sync.project_kinematic_joints(physics);
+    sync.sync_from_physics(world, physics);
     lap(&mut t, 8);
     t
 }
@@ -430,11 +402,7 @@ fn still_forest_cost() {
                 parts[i].push(v);
             }
         }
-        let awake = sys
-            .physics_world
-            .island_manager
-            .active_dynamic_bodies()
-            .len();
+        let awake = sys.physics_world.solver.awake_count();
         eprintln!(
             "still_forest_cost, 5000 trunks, {label} ({awake} awake): step median {:.1} us",
             median(whole) * 1e6

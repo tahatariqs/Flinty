@@ -28,10 +28,10 @@
 //! kinematic or dynamic body and is not on the grid: a path goes through a
 //! closed door, and agents don't avoid each other. That is the next step.
 
+use crate::engine::prelude::*;
+use crate::engine::query::Kept;
 use crate::world::PhysicsWorld;
 use crate::PhysicsSystem;
-use rapier3d::parry::shape::Cylinder;
-use rapier3d::prelude::*;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -155,7 +155,8 @@ struct Node {
 pub struct NavGrid {
     settings: NavSettings,
     generation: u64,
-    pipeline: QueryPipeline,
+    /// The fixed colliders, as they were at `generation`
+    fixed: Kept,
     bounds: Option<Aabb>,
     tiles: HashMap<(i32, i32), Tile>,
     columns_baked: usize,
@@ -176,7 +177,7 @@ impl NavGrid {
         Self {
             settings,
             generation: 0,
-            pipeline: QueryPipeline::new(),
+            fixed: Kept::new(),
             bounds: None,
             tiles: HashMap::new(),
             columns_baked: 0,
@@ -277,12 +278,13 @@ impl NavGrid {
         flint_core::scope!("nav::refresh");
         let changed = world.static_changes_since(self.generation);
         self.generation = world.static_generation;
-        self.pipeline.update(&world.collider_set);
+        let fixed = || {
+            let colliders = world.collider_set.iter();
+            colliders.filter(|(h, c)| !c.is_sensor() && world.is_fixed_collider(*h))
+        };
+        self.fixed.fill(fixed());
         let mut bounds: Option<Aabb> = None;
-        for (handle, collider) in world.collider_set.iter() {
-            if collider.is_sensor() || !world.is_fixed_collider(handle) {
-                continue;
-            }
+        for (_, collider) in fixed() {
             let aabb = collider.compute_aabb();
             bounds = Some(match bounds {
                 Some(b) => b.merged(&aabb),
@@ -353,10 +355,6 @@ impl NavGrid {
         }
     }
 
-    fn filter() -> QueryFilter<'static> {
-        QueryFilter::only_fixed().exclude_sensors()
-    }
-
     fn ensure_tile(&mut self, world: &PhysicsWorld, tx: i32, tz: i32) {
         if self.tiles.contains_key(&(tx, tz)) {
             return;
@@ -393,7 +391,7 @@ impl NavGrid {
         let cos_slope = s.max_slope_deg.to_radians().cos() - 1e-4;
         let (mut y, bottom) = ray_span(b);
         let first = out.len();
-        let filter = Self::filter();
+        let filter = QueryFilter::new();
         // Top down: each hit's surface, then on from just under it. A
         // ray that starts inside a solid meets its underside, which faces
         // down and is no floor.
@@ -402,8 +400,7 @@ impl NavGrid {
                 break;
             }
             let ray = Ray::new(point![x, y, z], vector![0.0, -1.0, 0.0]);
-            let Some((_, hit)) = self.pipeline.cast_ray_and_get_normal(
-                &world.rigid_body_set,
+            let Some((_, hit)) = self.fixed.queries().cast_ray_and_get_normal(
                 &world.collider_set,
                 &ray,
                 y - bottom,
@@ -432,20 +429,16 @@ impl NavGrid {
     /// step over the agent's middle.
     fn has_room(&self, world: &PhysicsWorld, x: f32, h: f32, z: f32) -> bool {
         let s = &self.settings;
-        // Rapier's `intersection_with_shape` walks its tree best first with
-        // a bound that never tightens, so it tests every collider the
-        // filter passes: a room test cost the whole scene (#1775). The
-        // plural form visits only the colliders whose boxes meet the shape's,
-        // and the callback stops it at the first that touches.
-        let clear = |shape: &Cylinder, bottom: f32| {
-            let at = Isometry::translation(x, bottom + shape.half_height, z);
+        // Only the colliders whose boxes meet the shape's are looked at,
+        // until the first that touches it (#1775)
+        let clear = |cylinder: Cylinder, bottom: f32| {
+            let at = Isometry::translation(x, bottom + cylinder.half_height, z);
             let mut clear = true;
-            self.pipeline.intersections_with_shape(
-                &world.rigid_body_set,
+            self.fixed.queries().intersections_with_shape(
                 &world.collider_set,
                 &at,
-                shape,
-                Self::filter(),
+                &cylinder.into(),
+                QueryFilter::new(),
                 |_| {
                     clear = false;
                     false
@@ -459,7 +452,7 @@ impl NavGrid {
         let core_radius = (s.radius * 0.25).min(0.05);
         let core_bottom = 0.02 + core_radius * s.tan_slope();
         let core = Cylinder::new((s.height - core_bottom) * 0.5, core_radius);
-        clear(&body, h + lift) && clear(&core, h + core_bottom)
+        clear(body, h + lift) && clear(core, h + core_bottom)
     }
 
     fn floors(&mut self, world: &PhysicsWorld, ix: i32, iz: i32) -> &[f32] {

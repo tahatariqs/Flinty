@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-/// Rapier's fixed steps and the character controller.
+/// Physics' fixed steps and the character controller.
 pub const PHYSICS: &str = "physics";
 /// Scripts' `on_update` and their events (`on_draw_ui` runs under any state),
 /// and style tweens.

@@ -3,7 +3,7 @@ name = "flint-flight"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The flight package (#2346): a six-degree-of-freedom craft on a Rapier body, flown each fixed step, and its chase camera, on the Package API alone"
+description = "The flight package (#2346): a six-degree-of-freedom craft on a dynamic body, flown each fixed step, and its chase camera, on the Package API alone"
 publish = false
 
 [features]
@@ -18,7 +18,7 @@ player = [
 
 # The kernel and physics only, as the vehicle package's (ADR 0140): physics
 # is named directly, since the Package API names no standard package
-# (#1616); Rapier is `flint_physics::rapier`.
+# (#1616); its bodies and maths are `flint_physics::engine`.
 [dependencies]
 flint-core = { workspace = true }
 flint-package = { workspace = true, optional = true }

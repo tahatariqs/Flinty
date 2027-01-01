@@ -107,7 +107,7 @@ pub enum Stage {
     PreScripts = "pre_scripts",
     /// After `on_update`, before the fixed physics steps.
     Scripts = "scripts",
-    /// Inside each fixed physics step, before Rapier's step. Delivered
+    /// Inside each fixed physics step, before the simulation's step. Delivered
     /// through [`Subsystem::fixed_update`](crate::Subsystem::fixed_update)
     /// with a [`FixedCtx`](crate::FixedCtx), once a step, not through
     /// `update`; named here so the schedule is whole in one place.
@@ -222,7 +222,7 @@ frame_enum! {
 /// | `Control` | a controller's walk (the first-person package's, #1618) |
 /// | `SyncIn` | physics: new bodies and joints, kinematic poses, colliders, joint targets |
 /// | `Forces` | every `fixed_update` (vehicle, a game's own) |
-/// | `Integrate` | physics: Rapier's step, then the step's contacts onto the bus |
+/// | `Integrate` | physics: the simulation's step, then the step's contacts onto the bus |
 ///
 /// A step runs only while the game state runs physics, and a capture runs
 /// none.
@@ -238,7 +238,7 @@ pub enum StepStage {
     /// Every subsystem's `fixed_update`, the default of `step` here: forces
     /// and impulses on the bodies (the vehicle package's, a game's own).
     Forces = "forces",
-    /// Rapier's step, then the step's contacts onto the frame's event bus.
+    /// The simulation's step, then the step's contacts onto the frame's event bus.
     Integrate = "integrate",
 }
 }

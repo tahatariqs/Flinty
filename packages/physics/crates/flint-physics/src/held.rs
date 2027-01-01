@@ -5,7 +5,7 @@
 //! with it, and a body resting there would fall through the world for
 //! good. So each step, after the sync-in, every dynamic body whose centre
 //! is over a tile that is out (the kernel's `GroundGaps`, which the
-//! streamer keeps in the run's resources and the player part reads) is taken out of the simulation (Rapier's disabled
+//! streamer keeps in the run's resources and the player part reads) is taken out of the simulation (a disabled
 //! body: no contacts, no gravity, its pose and velocity kept), and given
 //! back the step its ground is in again. One asleep when it was held
 //! sleeps on, so it is where it was to the bit; one moving moves on.

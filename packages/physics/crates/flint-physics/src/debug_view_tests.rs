@@ -1,6 +1,6 @@
 //! The physics view and its counts (#1770): the Physics panel's numbers
 //! against a world whose bodies are known, and each shape's lines where
-//! Rapier has the collider.
+//! the simulation has the collider.
 
 use super::debug_view::*;
 use super::*;

@@ -1,9 +1,9 @@
-//! The flight model (#2346): arcade rates and grip on a dynamic Rapier
+//! The flight model (#2346): arcade rates and grip on a dynamic
 //! body, set once a fixed step.
 //!
 //! **The body is dynamic, and the package sets its velocity and spin**
-//! before Rapier's step integrates them, rather than sweeping a kinematic
-//! body as the walker is. Rapier's solver then does what a swept body
+//! before physics' step integrates them, rather than sweeping a kinematic
+//! body as the walker is. Box3D's solver then does what a swept body
 //! would have to do by hand: it keeps the craft out of the walls (with CCD
 //! on, so a boost at two metres a step doesn't pass through a wall a few
 //! centimetres thick), slides it along one it grazes, and pushes the other
@@ -17,7 +17,7 @@
 //! `turn_response` by a first-order lag. A lag with a gain of one turns
 //! the craft through exactly `rate x time held` however it eases in and
 //! out, so a loop held for 360 / `pitch_rate` seconds comes back level
-//! ([`rates_after`] is that sum, and a test holds Rapier to it).
+//! ([`rates_after`] is that sum, and a test holds Box3D to it).
 //!
 //! **The travel** follows the nose at `grip`: the velocity is turned
 //! toward the nose by `1 - e^(-grip dt)` of the angle between them each
@@ -31,8 +31,8 @@
 use crate::{FLIGHT_CONTROLLER, FLIGHT_INPUT};
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
-use flint_physics::rapier::prelude::nalgebra::{Unit, UnitQuaternion};
-use flint_physics::rapier::prelude::*;
+use flint_physics::engine::prelude::nalgebra::{Unit, UnitQuaternion};
+use flint_physics::engine::prelude::*;
 use flint_physics::PhysicsSystem;
 use toml::Value;
 
@@ -269,7 +269,7 @@ pub fn turn_toward(v: V3, aim: V3, share: f32, fallback: V3) -> V3 {
     Quat::from_axis_angle(&axis, angle * share.min(1.0)) * v
 }
 
-/// The velocity after one step's control (before Rapier's step adds
+/// The velocity after one step's control (before physics' step adds
 /// gravity and its contacts): see the module's doc.
 pub fn velocity_after(tuning: &Tuning, rotation: &Quat, v: V3, input: &Input, dt: f32) -> V3 {
     let nose = rotation * -V3::z();
@@ -453,7 +453,7 @@ impl Craft {
         self.bank_child = child.map(|c| (c, rest_rotation(world, c)));
     }
 
-    /// One fixed step: the craft's rates and velocity set for Rapier's step
+    /// One fixed step: the craft's rates and velocity set for physics' step
     /// to integrate. The stick it flew (a steer's, when it steered), or
     /// `None` when it has no dynamic body (warned once).
     pub fn step(
@@ -564,8 +564,8 @@ fn nalgebra_quat(
     x: f32,
     y: f32,
     z: f32,
-) -> flint_physics::rapier::prelude::nalgebra::Quaternion<f32> {
-    flint_physics::rapier::prelude::nalgebra::Quaternion::new(w, x, y, z)
+) -> flint_physics::engine::prelude::nalgebra::Quaternion<f32> {
+    flint_physics::engine::prelude::nalgebra::Quaternion::new(w, x, y, z)
 }
 
 /// A `vec3` field's value.

@@ -662,7 +662,7 @@ impl GameCore {
 
     /// The fixed-timestep loop (ADR 0138 decision 2, #1617): each step that
     /// steps walks the step stages (`StepStage::ALL`: the walk, physics'
-    /// sync-in, every subsystem's forces, Rapier's step) over the
+    /// sync-in, every subsystem's forces, the simulation's step) over the
     /// subsystems. Skipped while the game state pauses physics, and in a
     /// capture, but the steps are still consumed, to avoid a spiral.
     fn tick_fixed_steps(&mut self, config: &StateConfig, steps: bool, input: &InputState) {

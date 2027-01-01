@@ -5,12 +5,12 @@
 //! entity moves nothing, and the body's own write-back is never read as
 //! a script's.
 
+use crate::engine::prelude::*;
 use crate::sync::ColliderRereads;
 use crate::{PhysicsSystem, Push};
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
 use flint_runtime::EventBus;
-use rapier3d::prelude::*;
 
 const DT: f64 = 1.0 / 60.0;
 
@@ -81,8 +81,9 @@ fn a_falling_ball_put_back_up_and_stopped_starts_again_from_rest_there() {
     sys.push(id, Push::Velocity([0.0; 3]));
     sys.push(id, Push::AngularVelocity([0.0; 3]));
     steps(&mut sys, &mut world, 1);
-    // One step's fall from rest (semi-implicit: g dt²), not a second's
-    let fell = 9.81 * (DT * DT) as f32;
+    // One step's fall from rest (four sub-steps, each velocity first: 10/16
+    // of g dt²), not a second's
+    let fell = 9.81 * (DT * DT) as f32 * 0.625;
     let p = pos(&world, id);
     assert!(near(p, [5.0, 100.0 - fell, 2.0], 1e-4), "placed: {p:?}");
     assert_eq!(sys.sync.rereads.placed, 1);

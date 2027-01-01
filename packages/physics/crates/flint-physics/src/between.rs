@@ -10,7 +10,7 @@
 //! offset ([`FlintWorld::set_drawn_offsets`]), which only what draws reads;
 //! scripts, physics and the cameras' own steps keep the stepped poses.
 //!
-//! **Teleports don't smear.** The start pose is taken right before Rapier's
+//! **Teleports don't smear.** The start pose is taken right before the
 //! step, after everything that moves a body by hand at that step (a
 //! `vehicle_place`, a walker's teleport, a script's push), so a move made
 //! between steps is in both poses and only the step's own motion is
@@ -19,9 +19,9 @@
 
 use std::collections::HashMap;
 
+use crate::engine::prelude::*;
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
-use rapier3d::prelude::*;
 
 use crate::sync::{iso_to_mat4, PhysicsSync};
 use crate::world::PhysicsWorld;
@@ -44,7 +44,7 @@ impl Default for BetweenSteps {
 }
 
 impl BetweenSteps {
-    /// The dynamic bodies' poses as Rapier's step begins.
+    /// The dynamic bodies' poses as the step begins.
     pub(crate) fn note_step_start(&mut self, sync: &PhysicsSync, physics: &PhysicsWorld) {
         self.before.clear();
         for id in &sync.dynamic_bodies {
@@ -138,7 +138,7 @@ fn blend(a: &Isometry<f32>, b: &Isometry<f32>, t: f32) -> Option<Isometry<f32>> 
 #[cfg(test)]
 mod tests {
     use super::blend;
-    use rapier3d::prelude::*;
+    use crate::engine::prelude::*;
 
     #[test]
     fn a_blend_lerps_the_position_and_slerps_the_turn() {

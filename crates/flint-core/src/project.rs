@@ -98,7 +98,7 @@ const PROJECT_KEYS: [&str; 9] = [
 ];
 
 /// How many layers `[project.physics] layers` may name besides `default`:
-/// Rapier has 32 collision groups and `default` is the first (#729).
+/// a collider's mask has 32 bits and `default` is the first (#729).
 pub const MAX_PHYSICS_LAYERS: usize = 31;
 
 /// Why a directory was taken as the project root.
@@ -1472,7 +1472,7 @@ fn read_physics_layers(file: &Path, value: &toml::Value) -> Result<Vec<String>, 
         return Err(bad(
             "project.physics.layers",
             format!(
-                "{others} layers besides `default`; Rapier has 32 collision groups, so at most {MAX_PHYSICS_LAYERS}"
+                "{others} layers besides `default`; a mask holds 32, so at most {MAX_PHYSICS_LAYERS}"
             ),
         ));
     }

@@ -182,9 +182,9 @@ fn degrees_between(a: V3, b: V3) -> f32 {
     a.cross(&b).norm().atan2(a.dot(&b)).to_degrees()
 }
 
-/// The model's own sum, with no Rapier: each step the rates and velocity
+/// The model's own sum, with no physics: each step the rates and velocity
 /// the controller sets, then the position and rotation they integrate to
-/// (Rapier's `integrate`: `x + v dt`, `exp(w dt) q`).
+/// (a solver's own integration: `x + v dt`, `exp(w dt) q`).
 fn reference(tuning: &Tuning, start: (V3, Quat, V3, V3), steps: &[[f32; 3]]) -> (V3, Quat, V3) {
     let (mut p, mut q, mut v, mut rates) = start;
     let dt = STEP as f32;
@@ -256,10 +256,10 @@ fn a_loop_held_for_its_time_comes_back_level_where_the_maths_says() {
     );
     let off = (p - after.0).norm();
     eprintln!(
-        "the model's sum: {p:?}, Rapier {:?}: {off:.4} m apart",
+        "the model's sum: {p:?}, physics {:?}: {off:.4} m apart",
         after.0
     );
-    assert!(off < 0.05, "Rapier flies the model's sum: {off} m off");
+    assert!(off < 0.05, "physics flies the model's sum: {off} m off");
     assert!(q.angle_to(&after.1).to_degrees() < 0.05);
     assert!((v - after.2).norm() < 0.01);
     // And it is a loop: back to its start height and line, gone round once
@@ -582,7 +582,7 @@ fn the_bank_child_rolls_into_a_yaw_and_back() {
         .unwrap()
         .rotation_quat
         .unwrap();
-    let q = Quat::new_normalize(flint_physics::rapier::prelude::nalgebra::Quaternion::new(
+    let q = Quat::new_normalize(flint_physics::engine::prelude::nalgebra::Quaternion::new(
         q[3], q[0], q[1], q[2],
     ));
     let rest = Quat::from_euler_angles(0.0, std::f32::consts::PI, 0.0);
@@ -599,7 +599,7 @@ fn the_bank_child_rolls_into_a_yaw_and_back() {
         .unwrap()
         .rotation_quat
         .unwrap();
-    let back = Quat::new_normalize(flint_physics::rapier::prelude::nalgebra::Quaternion::new(
+    let back = Quat::new_normalize(flint_physics::engine::prelude::nalgebra::Quaternion::new(
         q[3], q[0], q[1], q[2],
     ));
     assert!(

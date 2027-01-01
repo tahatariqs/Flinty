@@ -112,9 +112,7 @@ fn static_and_kinematic_bodies_stay_walls() {
     }
 }
 
-/// Two crates side by side, both in the walker's way: both move. Rapier
-/// 0.22's own impulse solve clears its contacts per body and would push
-/// only one.
+/// Two crates side by side, both in the walker's way: both move.
 #[test]
 fn two_crates_side_by_side_both_give_way() {
     let mut world = FlintWorld::new();
