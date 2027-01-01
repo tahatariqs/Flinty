@@ -35,6 +35,7 @@ pub mod nav;
 pub mod player;
 mod push;
 mod query;
+mod said;
 pub mod sync;
 pub mod world;
 
@@ -756,6 +757,7 @@ impl PhysicsSystem {
     pub fn remove_entity(&mut self, entity_id: EntityId) {
         // Remove rigid body (which also removes its colliders and joints)
         if let Some(body_handle) = self.sync.body_map.remove(&entity_id) {
+            self.sync.bodies_seen.remove(body_handle.0);
             self.sync
                 .forget_joints_of_body(body_handle, &self.physics_world);
             self.physics_world.remove_rigid_body(body_handle);
@@ -770,8 +772,6 @@ impl PhysicsSystem {
         }
         self.sync.meshes.remove(&entity_id);
         self.held.remove(&entity_id);
-        self.sync.carried.remove(&entity_id);
-        self.sync.bodies_seen.remove(&entity_id);
         self.sync.synced_entities.remove(&entity_id);
         self.sync.unfile_body(entity_id);
         // Still holding a rigidbody, it is made again at the next sync,

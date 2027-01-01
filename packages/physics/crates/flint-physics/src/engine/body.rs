@@ -62,7 +62,9 @@ pub(crate) mod changed {
 #[derive(Clone, Debug)]
 pub struct RigidBody {
     pos: Isometry<Real>,
-    next: Isometry<Real>,
+    /// Where a kinematic body is to be at the end of the next step, when that
+    /// isn't where it is
+    next: Option<Box<Isometry<Real>>>,
     /// Where the last step that moved it began, and which step that was
     was: Isometry<Real>,
     moved_in: u32,
@@ -70,8 +72,12 @@ pub struct RigidBody {
     angvel: Vector<Real>,
     kind: RigidBodyType,
     mass: MassProperties,
-    inv_inertia: Matrix<Real>,
+    /// Its mass besides its colliders', when they have some too or it isn't
+    /// added up yet; with none of theirs, `mass` is all of it (`whole`)
     additional: Option<Box<MassProperties>>,
+    whole: bool,
+    /// The `rigidbody.mass` that is, when physics' own sync put it there
+    carried: Option<Real>,
     pub(crate) colliders: Vec<ColliderHandle>,
     linear_damping: Real,
     angular_damping: Real,
@@ -92,15 +98,16 @@ impl RigidBody {
     fn new(kind: RigidBodyType) -> Self {
         Self {
             pos: Isometry::identity(),
-            next: Isometry::identity(),
+            next: None,
             was: Isometry::identity(),
             moved_in: 0,
             linvel: Vector::zeros(),
             angvel: Vector::zeros(),
             kind,
             mass: MassProperties::zero(),
-            inv_inertia: Matrix::zeros(),
             additional: None,
+            whole: false,
+            carried: None,
             colliders: Vec::new(),
             linear_damping: 0.0,
             angular_damping: 0.0,
@@ -135,7 +142,7 @@ impl RigidBody {
 
     /// Where a kinematic body is at the end of the next step.
     pub fn next_position(&self) -> &Isometry<Real> {
-        &self.next
+        self.next.as_deref().unwrap_or(&self.pos)
     }
 
     pub fn linvel(&self) -> &Vector<Real> {
@@ -149,7 +156,7 @@ impl RigidBody {
     /// Put it there at once, through whatever is between.
     pub fn set_position(&mut self, pos: Isometry<Real>, wake: bool) {
         self.pos = pos;
-        self.next = pos;
+        self.next = None;
         self.changes |= changed::POSE;
         self.changes &= !changed::TARGET;
         self.wake_if(wake);
@@ -169,7 +176,7 @@ impl RigidBody {
     /// step: it moves there, at the speed that takes.
     pub fn set_next_kinematic_position(&mut self, pos: Isometry<Real>) {
         if self.kind.is_kinematic() {
-            self.next = pos;
+            self.next = Some(Box::new(pos));
             self.changes |= changed::TARGET;
         }
     }
@@ -251,7 +258,7 @@ impl RigidBody {
     pub fn set_body_type(&mut self, kind: RigidBodyType, wake: bool) {
         if self.kind != kind {
             self.kind = kind;
-            self.next = self.pos;
+            self.next = None;
             self.changes |= changed::TYPE;
             self.changes &= !changed::TARGET;
             if kind.is_fixed() {
@@ -403,20 +410,39 @@ impl RigidBody {
 
     /// What it carries besides its colliders' mass.
     pub fn additional_mass_properties(&self) -> Option<&MassProperties> {
+        if self.whole {
+            return Some(&self.mass);
+        }
         self.additional.as_deref()
     }
 
     pub fn set_additional_mass_properties(&mut self, props: MassProperties, wake: bool) {
-        if self.additional.as_deref() != Some(&props) {
+        if self.additional_mass_properties() != Some(&props) {
             self.additional = Some(Box::new(props));
+            self.whole = false;
+            self.carried = None;
             self.changes |= changed::MASS;
             self.wake_if(wake);
         }
     }
 
+    /// Have it weigh `mass`, spread as `props` says: the sync's own doing,
+    /// until something else sets its mass.
+    pub(crate) fn carry(&mut self, mass: Real, props: MassProperties) {
+        self.set_additional_mass_properties(props, true);
+        self.carried = Some(mass);
+    }
+
+    /// What the last [`RigidBody::carry`] had it weigh, unless something else
+    /// set its mass since.
+    pub(crate) fn carried(&self) -> Option<Real> {
+        self.carried
+    }
+
     /// Add its mass up again now, not as the next step begins.
     pub fn recompute_mass_properties_from_colliders(&mut self, colliders: &ColliderSet) {
-        let mut total = self.additional.as_deref().copied().unwrap_or_default();
+        let own = self.additional_mass_properties().copied();
+        let mut total = own.unwrap_or_default();
         for c in self.colliders.iter().filter_map(|&h| colliders.get(h)) {
             if c.density() > 0.0 {
                 let own = c.shape().mass_properties(c.density());
@@ -426,8 +452,13 @@ impl RigidBody {
                 });
             }
         }
-        self.inv_inertia = total.inertia().try_inverse().unwrap_or_else(Matrix::zeros);
         self.mass = total;
+        self.whole = own == Some(total);
+        if self.whole {
+            self.additional = None;
+        } else if self.additional.is_none() {
+            self.additional = own.map(Box::new);
+        }
         self.changes |= changed::MASS;
     }
 
@@ -435,7 +466,9 @@ impl RigidBody {
     /// an axis it may not turn on.
     pub fn world_inv_inertia(&self) -> Matrix<Real> {
         let r = self.pos.rotation.to_rotation_matrix();
-        let mut m = r.matrix() * self.inv_inertia * r.matrix().transpose();
+        // Worked out when asked for: few bodies are pushed in a step
+        let inverse = self.mass.inertia().try_inverse();
+        let mut m = r.matrix() * inverse.unwrap_or_else(Matrix::zeros) * r.matrix().transpose();
         for (axis, free) in self.rotations.iter().enumerate() {
             if !free {
                 m.row_mut(axis).fill(0.0);
@@ -477,7 +510,7 @@ impl RigidBody {
             self.was = self.pos;
         }
         self.pos = pos;
-        self.next = pos;
+        self.next = None;
         self.linvel = linvel;
         self.angvel = angvel;
     }
@@ -502,7 +535,6 @@ impl RigidBodyBuilder {
 
     pub fn position(mut self, pos: Isometry<Real>) -> Self {
         self.0.pos = pos;
-        self.0.next = pos;
         self
     }
 
@@ -635,6 +667,10 @@ impl RigidBodySet {
 
     pub fn iter(&self) -> impl Iterator<Item = (RigidBodyHandle, &RigidBody)> {
         self.arena.iter().map(|(i, b)| (RigidBodyHandle(i), b))
+    }
+
+    pub(crate) fn make_room(&mut self, more: usize) {
+        self.arena.make_room(more);
     }
 
     pub(crate) fn insert(&mut self, mut body: RigidBody) -> RigidBodyHandle {

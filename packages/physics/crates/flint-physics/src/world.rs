@@ -95,6 +95,12 @@ impl PhysicsWorld {
         self.solver.queries()
     }
 
+    /// Room for `more` bodies with a collider each, which come at once.
+    pub(crate) fn make_room(&mut self, more: usize) {
+        self.rigid_body_set.make_room(more);
+        self.collider_set.make_room(more);
+    }
+
     /// Insert a rigid body and return its handle
     pub fn insert_rigid_body(&mut self, body: RigidBody) -> RigidBodyHandle {
         self.rigid_body_set.insert(body)

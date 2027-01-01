@@ -8,6 +8,7 @@
 //! `catch_up_queries`). What costs is what changed and what is awake.
 
 use super::arena::Index;
+use super::beside::make_room;
 use super::body::{
     changed as body_changed, RigidBody, RigidBodyHandle, RigidBodySet, RigidBodyType,
 };
@@ -221,6 +222,7 @@ impl Solver {
         let changed = bodies.take_changed();
         any |= !changed.is_empty();
         let mut rest = Vec::with_capacity(changed.len());
+        make_bodies_room(world, bodies, &changed);
         for handle in changed {
             let Some(body) = bodies.get_told(handle) else {
                 continue;
@@ -736,6 +738,23 @@ fn locks(body: &RigidBody) -> MotionLocks {
         angular_z: held && !z,
         ..Default::default()
     }
+}
+
+/// Room for the bodies among `changed` that Box3D hasn't yet, and a shape each.
+fn make_bodies_room(world: &mut World, bodies: &RigidBodySet, changed: &[RigidBodyHandle]) {
+    let new = changed.iter().filter_map(|h| bodies.get(*h));
+    let new = new.filter(|b| b.id == NULL_BODY_ID);
+    let (mut all, mut moving) = (0, 0);
+    for body in new {
+        all += 1;
+        moving += usize::from(body.body_type() != RigidBodyType::Fixed);
+    }
+    make_room(&mut world.bodies, all);
+    make_room(&mut world.shapes, all);
+    make_room(&mut world.fat_aabbs, all);
+    let awake = &mut world.solver_sets[AWAKE_SET as usize];
+    make_room(&mut awake.body_sims, moving);
+    make_room(&mut awake.body_states, moving);
 }
 
 fn make_body(world: &mut World, handle: RigidBodyHandle, body: &RigidBody) -> BodyId {

@@ -412,3 +412,38 @@ fn load_memory() {
         t.elapsed().as_secs_f64() * 1e3
     );
 }
+
+/// Two thousand boxes alone, with a hash of where each ends: the run that a
+/// change to memory is held to (the same speed, and the same motion to the
+/// bit).
+#[test]
+#[ignore]
+fn load_ab() {
+    use std::hash::{Hash, Hasher};
+    let mut world = FlintWorld::new();
+    let mut sys = PhysicsSystem::new();
+    floor(&mut world);
+    boxes(&mut world, 2000);
+    sys.initialize(&mut world).unwrap();
+    let mut bus = EventBus::new();
+    for (phase, steps) in [("falling", 120), ("settling", 900), ("settled", 240)] {
+        let t = std::time::Instant::now();
+        for _ in 0..steps {
+            sys.fixed_update(&mut world, DT, &mut bus).unwrap();
+            bus.drain();
+        }
+        eprint!(
+            "{phase} {:.4} ",
+            t.elapsed().as_secs_f64() * 1e3 / steps as f64
+        );
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for &id in world.entities_with_component("transform") {
+        let t = world.get_transform(id).unwrap();
+        for v in [t.position.x, t.position.y, t.position.z] {
+            v.to_bits().hash(&mut hash);
+        }
+        t.effective_quat().map(f32::to_bits).hash(&mut hash);
+    }
+    eprintln!("hash {:016x}", hash.finish());
+}
