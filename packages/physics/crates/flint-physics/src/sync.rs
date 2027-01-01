@@ -12,10 +12,12 @@
 //! approximated (with a warning, once) for the rest.
 
 use crate::components;
+use crate::engine::beside::Beside;
 use crate::engine::joint::{self, Joint, JointHandle, JointKind, Motor};
 use crate::engine::prelude::nalgebra as na;
 use crate::engine::prelude::*;
 use crate::layers::{CollisionLayers, LayerMask};
+use crate::said::Said;
 use crate::world::PhysicsWorld;
 use crate::ColliderMesh;
 use flint_core::collision_layers::{self, LayerUse};
@@ -96,12 +98,17 @@ const SURFACE_FIELDS: [&str; 4] = [
     "restitution_combine",
 ];
 
-/// Raw values of `fields` in a component, as written (`None`: unsaid).
-fn raw_fields<const N: usize>(
-    view: &ComponentView,
-    fields: &[&str; N],
-) -> [Option<toml::Value>; N] {
-    std::array::from_fn(|i| view.raw(fields[i]).cloned())
+/// The `collider` fields of what it meets (#1221).
+const GROUP_FIELDS: [&str; 2] = ["layer", "mask"];
+
+/// What a component's `fields` say, each.
+fn said_each<const N: usize>(view: &ComponentView, fields: &[&str; N]) -> [Said; N] {
+    fields.map(|field| Said::of(view.raw(field)))
+}
+
+/// What a component's `fields` say together.
+fn said_all(view: &ComponentView, fields: &[&str]) -> Said {
+    Said::all(fields.iter().map(|field| view.raw(field)))
 }
 
 /// What a body was last made or changed from, so a script's later write
@@ -110,11 +117,10 @@ fn raw_fields<const N: usize>(
 /// nothing of the entity was written compares its write stamp and reads
 /// nothing else.
 pub(crate) struct BodySeen {
-    handle: RigidBodyHandle,
     /// The entity's `write_stamp` at the last look
     stamp: Option<u64>,
     /// [`BODY_FIELDS`] as written when last applied
-    fields: [Option<toml::Value>; BODY_FIELDS.len()],
+    fields: [Said; BODY_FIELDS.len()],
     /// The transform's pose when last looked at, or as `sync_from_physics`
     /// last wrote it (#1650): one that differs at a look was written by
     /// something else, a script's `set_position`, and moves a dynamic body
@@ -190,21 +196,17 @@ fn surface_shape(
 /// What a collider was last made from, so a script's later change to its
 /// `layer`, `mask` or scale is heard (#1221). A step where nothing changed
 /// compares the entity's write stamp, and its ancestors', with these and
-/// reads nothing else; one where something was written compares the raw
-/// TOML values, and resolves layer names or remakes the shape only for
-/// what moved. One per collider: the pass walks these, not
-/// `collider_map`, so it looks nothing up to find them.
+/// reads nothing else; one where something was written compares what the
+/// fields say, and resolves layer names or remakes the shape only for
+/// what moved. One per collider.
 pub(crate) struct ColliderSeen {
-    handle: ColliderHandle,
     /// The entity's `write_stamp` at the last look (`None`: never looked)
     stamp: Option<u64>,
-    /// `collider.layer` and `collider.mask` as written when the groups
-    /// were last set (`None`: unsaid)
-    layer: Option<toml::Value>,
-    mask: Option<toml::Value>,
+    /// [`GROUP_FIELDS`] as written when the groups were last set
+    groups: Said,
     /// [`SURFACE_FIELDS`] as written when last set (#1773); `None` for a
     /// host's trimesh, whose friction is the host's
-    surface: Option<[Option<toml::Value>; SURFACE_FIELDS.len()]>,
+    surface: Option<Said>,
     /// `None` for a host's trimesh (terrain, a spline), whose shape is
     /// the host's, not the collider table's
     scale: Option<ScaleSeen>,
@@ -213,12 +215,10 @@ pub(crate) struct ColliderSeen {
 impl ColliderSeen {
     /// A collider on no layer and every mask, (GROUP_1, ALL), as a host's
     /// trimesh goes in, its shape not the collider table's.
-    fn new(handle: ColliderHandle) -> Self {
+    fn new() -> Self {
         Self {
-            handle,
             stamp: None,
-            layer: None,
-            mask: None,
+            groups: Said::all([None, None]),
             surface: None,
             scale: None,
         }
@@ -232,7 +232,14 @@ impl ColliderSeen {
 /// part in a thousand from the scale it was made at.
 pub(crate) struct ScaleSeen {
     built: [f32; 3],
-    chain: Vec<ChainLink>,
+    chain: Chain,
+}
+
+/// A collider's entity, whose stamp is the collider's own, and every one
+/// above it: none for most, which then holds nothing more.
+pub(crate) struct Chain {
+    scale: Said,
+    above: Box<[ChainLink]>,
 }
 
 /// One entity up a collider's chain: its stamp and its `transform.scale`
@@ -240,7 +247,7 @@ pub(crate) struct ScaleSeen {
 pub(crate) struct ChainLink {
     id: EntityId,
     stamp: u64,
-    scale: Option<toml::Value>,
+    scale: Said,
 }
 
 /// Counts of the work `update_colliders` does past comparing (#1221).
@@ -338,7 +345,7 @@ pub struct PhysicsSync {
     pub(crate) collider_map: HashMap<EntityId, ColliderHandle>,
     /// ColliderHandle -> EntityId, the reverse of `collider_map`, so a
     /// contact or a ray hit finds its entity without a scan (#729)
-    pub(crate) collider_entity: HashMap<ColliderHandle, EntityId>,
+    pub(crate) collider_entity: Beside<EntityId>,
     /// The layer names `collider.layer` and `collider.mask` are read
     /// against (the project's, `[project.physics] layers`). Kept across
     /// scene transitions.
@@ -361,9 +368,9 @@ pub struct PhysicsSync {
     /// Jointed entities already warned that their anchor ignores their scale
     joint_scale_warned: HashSet<EntityId>,
     /// What each collider was made from (#1221), for `update_colliders`
-    pub(crate) seen: HashMap<EntityId, ColliderSeen>,
+    pub(crate) seen: Beside<ColliderSeen>,
     /// What each body was made from (#1773), for `update_bodies`
-    pub(crate) bodies_seen: HashMap<EntityId, BodySeen>,
+    pub(crate) bodies_seen: Beside<BodySeen>,
     /// How often `update_colliders` went past its compares, for tests and
     /// the bench: a quiet step adds nothing
     pub(crate) rereads: ColliderRereads,
@@ -413,11 +420,6 @@ pub struct PhysicsSync {
     /// (`PhysicsSystem::draw_itself`, #2303): a write to their transform
     /// never moves the body (#1650), and they get no drawn offset (#1683)
     pub(crate) draw_themselves: HashSet<EntityId>,
-    /// The mass physics put on each body with a collider (#1762):
-    /// `rigidbody.mass` and the properties it set from the collider's
-    /// shape. A remade shape sets them again, unless something else (the
-    /// vehicle) has set the body's own since.
-    pub(crate) carried: HashMap<EntityId, Carried>,
 }
 
 /// Where each of the step's passes last read the world's writes (#1839).
@@ -490,13 +492,6 @@ impl PhysicsSync {
     }
 }
 
-/// A body's `rigidbody.mass` as physics set it on the body (#1762)
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Carried {
-    mass: f32,
-    props: MassProperties,
-}
-
 impl PhysicsSync {
     pub fn new() -> Self {
         Self::default()
@@ -532,7 +527,6 @@ impl PhysicsSync {
         self.kin_frame_start.clear();
         self.driven.clear();
         self.draw_themselves.clear();
-        self.carried.clear();
     }
 
     /// Push Flint entities with rigidbody/collider components into the physics world
@@ -544,7 +538,7 @@ impl PhysicsSync {
         let fresh = written_since(world, &mut self.marks.new_bodies);
         let with_body = world.entities_with_component(components::RIGIDBODY);
         let recheck = std::mem::take(&mut self.recheck);
-        let candidates: Vec<EntityId> = match &fresh {
+        let mut candidates: Vec<EntityId> = match &fresh {
             Some(ids) => {
                 let mut ids: Vec<EntityId> = ids
                     .iter()
@@ -558,11 +552,12 @@ impl PhysicsSync {
             }
             None => with_body.iter().copied().collect(),
         };
+        candidates.retain(|id| !self.synced_entities.contains(id));
+        physics.make_room(candidates.len());
+        self.bodies_seen.make_room(candidates.len());
+        self.seen.make_room(candidates.len());
+        self.collider_entity.make_room(candidates.len());
         for entity_id in candidates {
-            if self.synced_entities.contains(&entity_id) {
-                continue;
-            }
-
             let components = match world.get_components(entity_id) {
                 Some(c) => c,
                 None => continue,
@@ -623,11 +618,10 @@ impl PhysicsSync {
             let body_handle = physics.insert_rigid_body(body);
             self.body_map.insert(entity_id, body_handle);
             self.bodies_seen.insert(
-                entity_id,
+                body_handle.0,
                 BodySeen {
-                    handle: body_handle,
                     stamp: world.write_stamp(entity_id),
-                    fields: raw_fields(&rb, &BODY_FIELDS),
+                    fields: said_each(&rb, &BODY_FIELDS),
                     pose: pose_of(world, entity_id),
                     written: None,
                 },
@@ -641,7 +635,7 @@ impl PhysicsSync {
                 let col_handle = physics.insert_collider_with_parent(collider, body_handle);
                 self.insert_collider(entity_id, col_handle);
                 self.watch(world, entity_id, &col, col_handle, scale);
-                self.carry_mass(physics, entity_id, body_handle, col_handle, mass);
+                carry_mass(physics, body_handle, col_handle, mass);
             }
 
             self.synced_entities.insert(entity_id);
@@ -661,16 +655,14 @@ impl PhysicsSync {
                 continue;
             }
             let groups = self.groups_of(&col);
-            if let Some(c) = self
-                .collider_map
-                .get(&entity_id)
-                .and_then(|h| physics.collider_set.get_mut(*h))
-            {
+            let Some(handle) = self.collider_map.get(&entity_id) else {
+                continue;
+            };
+            if let Some(c) = physics.collider_set.get_mut(*handle) {
                 c.set_collision_groups(groups);
             }
-            if let Some(seen) = self.seen.get_mut(&entity_id) {
-                seen.layer = col.raw("layer").cloned();
-                seen.mask = col.raw("mask").cloned();
+            if let Some(seen) = self.seen.get_mut(handle.0) {
+                seen.groups = said_all(&col, &GROUP_FIELDS);
             }
         }
 
@@ -732,54 +724,6 @@ impl PhysicsSync {
         (builder.build(), scale)
     }
 
-    /// Put `mass` on the body in its collider's shape and place (#1762):
-    /// the shape's centre and inertia at that mass, so a body weighs
-    /// `rigidbody.mass` whatever its collider's size. The collider itself
-    /// carries none (`make_collider`), and a package that sets the body's
-    /// mass properties itself (the vehicle) replaces these outright.
-    fn carry_mass(
-        &mut self,
-        physics: &mut PhysicsWorld,
-        entity_id: EntityId,
-        body_handle: RigidBodyHandle,
-        col_handle: ColliderHandle,
-        mass: f32,
-    ) {
-        let Some(collider) = physics.collider_set.get(col_handle) else {
-            return;
-        };
-        let props = mass_in_shape(collider, mass);
-        if let Some(body) = physics.rigid_body_set.get_mut(body_handle) {
-            body.set_additional_mass_properties(props, true);
-            // Now, not at the next step, so a reader before it sees the mass
-            body.recompute_mass_properties_from_colliders(&physics.collider_set);
-        }
-        self.carried.insert(entity_id, Carried { mass, props });
-    }
-
-    /// `carry_mass` again for a remade shape, unless the body's mass
-    /// properties are no longer the ones physics set: a package's own
-    /// (the vehicle's) stay.
-    fn recarry_mass(
-        &mut self,
-        physics: &mut PhysicsWorld,
-        entity_id: EntityId,
-        body_handle: RigidBodyHandle,
-        col_handle: ColliderHandle,
-    ) {
-        let Some(&Carried { mass, props }) = self.carried.get(&entity_id) else {
-            return;
-        };
-        let ours = physics
-            .rigid_body_set
-            .get(body_handle)
-            .and_then(|b| b.additional_mass_properties())
-            == Some(&props);
-        if ours {
-            self.carry_mass(physics, entity_id, body_handle, col_handle, mass);
-        }
-    }
-
     /// Remember what a collider made from its table was made from (#1221),
     /// so `update_colliders` hears a later change to it.
     fn watch(
@@ -791,13 +735,11 @@ impl PhysicsSync {
         scale: [f32; 3],
     ) {
         self.seen.insert(
-            entity_id,
+            handle.0,
             ColliderSeen {
-                handle,
                 stamp: world.write_stamp(entity_id),
-                layer: col.raw("layer").cloned(),
-                mask: col.raw("mask").cloned(),
-                surface: Some(raw_fields(col, &SURFACE_FIELDS)),
+                groups: said_all(col, &GROUP_FIELDS),
+                surface: Some(said_all(col, &SURFACE_FIELDS)),
                 scale: Some(ScaleSeen {
                     built: scale,
                     chain: scale_chain(world, entity_id),
@@ -827,7 +769,7 @@ impl PhysicsSync {
         let handle = physics.insert_collider_with_parent(collider, body_handle);
         self.insert_collider(entity_id, handle);
         self.watch(world, entity_id, &col, handle, scale);
-        self.recarry_mass(physics, entity_id, body_handle, handle);
+        recarry_mass(physics, body_handle, handle);
         tracing::debug!(target: "load", kind = "collider",
             "Collider of {} made again",
             world.get_name(entity_id).unwrap_or("?")
@@ -837,23 +779,24 @@ impl PhysicsSync {
     /// Remember an entity's collider both ways.
     pub(crate) fn insert_collider(&mut self, entity_id: EntityId, handle: ColliderHandle) {
         if let Some(old) = self.collider_map.insert(entity_id, handle) {
-            self.collider_entity.remove(&old);
+            self.collider_entity.remove(old.0);
+            self.seen.remove(old.0);
         }
-        self.collider_entity.insert(handle, entity_id);
-        self.seen.insert(entity_id, ColliderSeen::new(handle));
+        self.collider_entity.insert(handle.0, entity_id);
+        self.seen.insert(handle.0, ColliderSeen::new());
     }
 
     /// Forget an entity's collider both ways, returning its handle.
     pub(crate) fn remove_collider(&mut self, entity_id: EntityId) -> Option<ColliderHandle> {
         let handle = self.collider_map.remove(&entity_id)?;
-        self.collider_entity.remove(&handle);
-        self.seen.remove(&entity_id);
+        self.collider_entity.remove(handle.0);
+        self.seen.remove(handle.0);
         Some(handle)
     }
 
     /// The entity a collider belongs to.
     pub(crate) fn entity_of(&self, handle: ColliderHandle) -> Option<EntityId> {
-        self.collider_entity.get(&handle).copied()
+        self.collider_entity.get(handle.0).copied()
     }
 
     /// The layer a collider is on and the layers it meets, from
@@ -1283,7 +1226,7 @@ impl PhysicsSync {
     /// A parented body is written as a local pose against the parent's world matrix.
     pub fn sync_from_physics(&mut self, world: &mut FlintWorld, physics: &PhysicsWorld) {
         // Read everything from the immutable world first, then write.
-        let mut writes: Vec<(EntityId, u64, Written, Vec3, [f32; 4])> = Vec::new();
+        let mut writes: Vec<(EntityId, RigidBodyHandle, u64, Written, Vec3, [f32; 4])> = Vec::new();
 
         // The dynamic bodies only: a static one is never written back
         for entity_id in &self.dynamic_bodies {
@@ -1312,7 +1255,7 @@ impl PhysicsSync {
             let parent = world.get_parent(*entity_id);
             let last = self
                 .bodies_seen
-                .get(entity_id)
+                .get(body_handle.0)
                 .and_then(|seen| seen.written)
                 .filter(|last| last.stamp == stamp);
             if parent.is_none() && last.is_some_and(|last| last.at == *iso) {
@@ -1359,7 +1302,14 @@ impl PhysicsSync {
                 lift,
                 flat,
             };
-            writes.push((*entity_id, stamp, write, local_pos, local_quat));
+            writes.push((
+                *entity_id,
+                *body_handle,
+                stamp,
+                write,
+                local_pos,
+                local_quat,
+            ));
         }
 
         // When nothing was written since the passes before the step looked,
@@ -1371,7 +1321,7 @@ impl PhysicsSync {
                 .is_some_and(|mut ids| ids.next().is_none())
         });
 
-        for (entity_id, before, mut write, pos, quat) in writes {
+        for (entity_id, handle, before, mut write, pos, quat) in writes {
             let Some(mut components) = world.get_components_mut(entity_id) else {
                 continue;
             };
@@ -1389,7 +1339,11 @@ impl PhysicsSync {
             // A pose is no layer, mask or scale: when the collider's last
             // look was at the stamp just before this write, it stays seen
             // (#1221), so a falling body is not looked at every step
-            if let Some(seen) = self.seen.get_mut(&entity_id) {
+            if let Some(seen) = self
+                .collider_map
+                .get(&entity_id)
+                .and_then(|collider| self.seen.get_mut(collider.0))
+            {
                 if seen.stamp == Some(before) {
                     seen.stamp = Some(write.stamp);
                 }
@@ -1397,7 +1351,7 @@ impl PhysicsSync {
             // Nor is it a `rigidbody` field (#1773), and it is the pose a
             // script's write is told from (#1650): the same numbers read
             // back as `pose_of` reads them, an f32 through an f64
-            if let Some(seen) = self.bodies_seen.get_mut(&entity_id) {
+            if let Some(seen) = self.bodies_seen.get_mut(handle.0) {
                 if seen.stamp == Some(before) {
                     seen.stamp = Some(write.stamp);
                 }
@@ -1438,12 +1392,15 @@ impl PhysicsSync {
         let ids: Vec<EntityId> = match written_since(world, &mut self.marks.bodies) {
             Some(ids) => ids
                 .into_iter()
-                .filter(|id| self.bodies_seen.contains_key(id))
+                .filter(|id| self.body_map.contains_key(id))
                 .collect(),
-            None => self.bodies_seen.keys().copied().collect(),
+            None => self.body_map.keys().copied().collect(),
         };
         for entity_id in ids {
-            let Some(seen) = self.bodies_seen.get_mut(&entity_id) else {
+            let Some(&handle) = self.body_map.get(&entity_id) else {
+                continue;
+            };
+            let Some(seen) = self.bodies_seen.get_mut(handle.0) else {
                 continue;
             };
             let stamp = world.write_stamp(entity_id);
@@ -1457,14 +1414,14 @@ impl PhysicsSync {
                 // A body its package draws itself: the write is where the
                 // package draws it, not a move (`draw_itself`)
                 if !self.draw_themselves.contains(&entity_id) {
-                    placed.push((entity_id, seen.handle));
+                    placed.push((entity_id, handle));
                 }
             }
             let rb = world.view(entity_id, components::RIGIDBODY);
             if !rb.exists() {
                 continue;
             }
-            let now = raw_fields(&rb, &BODY_FIELDS);
+            let now = said_each(&rb, &BODY_FIELDS);
             if now == seen.fields {
                 continue;
             }
@@ -1472,9 +1429,9 @@ impl PhysicsSync {
                 std::array::from_fn(|i| now[i] != seen.fields[i]);
             // Whether rotations were held to the z axis, from the fields as
             // they were: only then (or when they will be) are they set
-            let was_2d = seen.fields[MODE_2D].as_ref().and_then(|v| v.as_bool()) == Some(true);
+            let was_2d = seen.fields[MODE_2D] == Said::of(Some(&toml::Value::Boolean(true)));
             seen.fields = now;
-            changed.push((entity_id, seen.handle, moved, was_2d));
+            changed.push((entity_id, handle, moved, was_2d));
         }
 
         for (entity_id, handle, moved, was_2d) in changed {
@@ -1491,7 +1448,9 @@ impl PhysicsSync {
     /// read its pose (#1650): its body goes there at the next step's
     /// sync-in, and until then it stands somewhere no step left it.
     pub(crate) fn moved_by_hand(&self, world: &FlintWorld, entity_id: EntityId) -> bool {
-        self.bodies_seen.get(&entity_id).is_some_and(|seen| {
+        let handle = self.body_map.get(&entity_id);
+        let seen = handle.and_then(|handle| self.bodies_seen.get(handle.0));
+        seen.is_some_and(|seen| {
             let stamp = world.write_stamp(entity_id);
             (stamp.is_none() || stamp != seen.stamp) && pose_of(world, entity_id) != seen.pose
         })
@@ -1581,7 +1540,7 @@ impl PhysicsSync {
         if moved[MASS] {
             let mass = body_mass(world, entity_id, &rb);
             match self.collider_map.get(&entity_id).copied() {
-                Some(col) => self.carry_mass(physics, entity_id, handle, col, mass),
+                Some(col) => carry_mass(physics, handle, col, mass),
                 None => {
                     if let Some(body) = physics.rigid_body_set.get_mut(handle) {
                         body.set_additional_mass_properties(
@@ -1718,7 +1677,7 @@ impl PhysicsSync {
                 for id in written {
                     under.push(id);
                     while let Some(e) = under.pop() {
-                        if self.seen.contains_key(&e) {
+                        if self.collider_map.contains_key(&e) {
                             ids.push(e);
                         }
                         under.extend_from_slice(world.children(e));
@@ -1730,14 +1689,17 @@ impl PhysicsSync {
             }
             None => {
                 self.posed.clear();
-                self.seen.keys().copied().collect()
+                self.collider_map.keys().copied().collect()
             }
         };
         let layers = &self.layers;
         let rereads = &mut self.rereads;
         let seen_of = &mut self.seen;
         for entity_id in ids {
-            let Some(seen) = seen_of.get_mut(&entity_id) else {
+            let Some(&col_handle) = self.collider_map.get(&entity_id) else {
+                continue;
+            };
+            let Some(seen) = seen_of.get_mut(col_handle.0) else {
                 continue;
             };
             // Nothing of the entity, nor of an ancestor, written since the
@@ -1747,7 +1709,8 @@ impl PhysicsSync {
             if stamp.is_some()
                 && stamp == seen.stamp
                 && seen.scale.as_ref().is_none_or(|s| {
-                    s.chain[1..]
+                    s.chain
+                        .above
                         .iter()
                         .all(|link| world.write_stamp(link.id) == Some(link.stamp))
                 })
@@ -1757,7 +1720,6 @@ impl PhysicsSync {
             seen.stamp = stamp;
             rereads.looks += 1;
 
-            let col_handle = seen.handle;
             let col = world.view(entity_id, components::COLLIDER);
             if !col.exists() {
                 continue;
@@ -1775,12 +1737,10 @@ impl PhysicsSync {
             }
 
             // Layer and mask, compared as written
-            let layer = col.raw("layer");
-            let mask = col.raw("mask");
-            if layer != seen.layer.as_ref() || mask != seen.mask.as_ref() {
+            let said = said_all(&col, &GROUP_FIELDS);
+            if said != seen.groups {
                 rereads.groups += 1;
-                seen.layer = layer.cloned();
-                seen.mask = mask.cloned();
+                seen.groups = said;
                 let groups = groups_in(layers, &col);
                 if let Some(collider) = physics.collider_set.get_mut(col_handle) {
                     if collider.collision_groups() != groups {
@@ -1800,7 +1760,7 @@ impl PhysicsSync {
             // Friction, restitution and their combine rules (#1773),
             // compared as written; a host's trimesh keeps the host's
             if let Some(surface) = &mut seen.surface {
-                let now = raw_fields(&col, &SURFACE_FIELDS);
+                let now = said_all(&col, &SURFACE_FIELDS);
                 if now != *surface {
                     rereads.surfaces += 1;
                     *surface = now;
@@ -1885,7 +1845,7 @@ impl PhysicsSync {
         collider.set_shape(shape);
         collider.set_position_wrt_parent(local);
         if let Some(body_handle) = collider.parent() {
-            self.recarry_mass(physics, entity_id, body_handle, col_handle);
+            recarry_mass(physics, body_handle, col_handle);
             if let Some(b) = physics.rigid_body_set.get_mut(body_handle) {
                 b.wake_up();
             }
@@ -2675,47 +2635,72 @@ fn mask_of(layers: &CollisionLayers, col: &ComponentView) -> LayerMask {
     LayerMask::from_bits(bits)
 }
 
+/// Put `mass` on the body in its collider's shape and place (#1762):
+/// the shape's centre and inertia at that mass, so a body weighs
+/// `rigidbody.mass` whatever its collider's size. The collider itself
+/// carries none (`make_collider`), and a package that sets the body's
+/// mass properties itself (the vehicle) replaces these outright.
+fn carry_mass(
+    physics: &mut PhysicsWorld,
+    body_handle: RigidBodyHandle,
+    col_handle: ColliderHandle,
+    mass: f32,
+) {
+    let Some(collider) = physics.collider_set.get(col_handle) else {
+        return;
+    };
+    let props = mass_in_shape(collider, mass);
+    if let Some(body) = physics.rigid_body_set.get_mut(body_handle) {
+        body.carry(mass, props);
+        // Now, not at the next step, so a reader before it sees the mass
+        body.recompute_mass_properties_from_colliders(&physics.collider_set);
+    }
+}
+
+/// [`carry_mass`] again for a remade shape, unless the body's mass
+/// properties are no longer the ones physics set: a package's own
+/// (the vehicle's) stay.
+fn recarry_mass(
+    physics: &mut PhysicsWorld,
+    body_handle: RigidBodyHandle,
+    col_handle: ColliderHandle,
+) {
+    let body = physics.rigid_body_set.get(body_handle);
+    if let Some(mass) = body.and_then(|b| b.carried()) {
+        carry_mass(physics, body_handle, col_handle, mass);
+    }
+}
+
 /// An entity's `transform.scale` as written, and each ancestor's, nearest
 /// first, with their stamps: what a collider's scale is checked against
 /// (#1221).
-fn scale_chain(world: &FlintWorld, id: EntityId) -> Vec<ChainLink> {
-    let mut chain = Vec::new();
-    let mut cur = Some(id);
-    while let Some(e) = cur {
-        chain.push(ChainLink {
-            id: e,
-            stamp: world.write_stamp(e).unwrap_or(0),
-            scale: raw_scale(world, e).cloned(),
-        });
-        cur = world.get_parent(e);
+fn scale_chain(world: &FlintWorld, id: EntityId) -> Chain {
+    let above = std::iter::successors(world.get_parent(id), |e| world.get_parent(*e));
+    Chain {
+        scale: Said::of(raw_scale(world, id)),
+        above: above
+            .map(|id| ChainLink {
+                id,
+                stamp: world.write_stamp(id).unwrap_or(0),
+                scale: Said::of(raw_scale(world, id)),
+            })
+            .collect(),
     }
-    chain
 }
 
 /// Bring `chain` up to the entity's [`scale_chain`]: `true` when the
-/// entities and their scales are as they were (only stamps moved, taken
-/// in place), `false` when it was made again.
-fn refresh_chain(world: &FlintWorld, id: EntityId, chain: &mut Vec<ChainLink>) -> bool {
-    let mut cur = Some(id);
-    let mut i = 0;
-    while let Some(e) = cur {
-        match chain.get_mut(i) {
-            Some(link) if link.id == e && raw_scale(world, e) == link.scale.as_ref() => {
-                link.stamp = world.write_stamp(e).unwrap_or(0);
-            }
-            _ => {
-                *chain = scale_chain(world, id);
-                return false;
-            }
-        }
-        i += 1;
-        cur = world.get_parent(e);
-    }
-    if i != chain.len() {
-        *chain = scale_chain(world, id);
-        return false;
-    }
-    true
+/// entities and their scales are as they were (only stamps moved).
+fn refresh_chain(world: &FlintWorld, id: EntityId, chain: &mut Chain) -> bool {
+    let now = scale_chain(world, id);
+    let same = now.scale == chain.scale
+        && now.above.len() == chain.above.len()
+        && now
+            .above
+            .iter()
+            .zip(&chain.above)
+            .all(|(now, was)| now.id == was.id && now.scale == was.scale);
+    *chain = now;
+    same
 }
 
 fn raw_scale(world: &FlintWorld, id: EntityId) -> Option<&toml::Value> {

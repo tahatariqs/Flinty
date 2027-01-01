@@ -33,7 +33,7 @@ pub fn try_sleep_island(world: &mut World, island_id: i32) {
     // - fix island
     let sleep_set_id = world.solver_set_id_pool.alloc_id();
     if sleep_set_id == world.solver_sets.len() as i32 {
-        world.solver_sets.push(SolverSet::free_slot());
+        crate::core::push_by_half(&mut world.solver_sets, SolverSet::free_slot());
     }
 
     {
@@ -51,9 +51,9 @@ pub fn try_sleep_island(world: &mut World, island_id: i32) {
         let sleep_set = &mut world.solver_sets[sleep_set_id as usize];
         *sleep_set = SolverSet::default();
         sleep_set.set_index = sleep_set_id;
-        sleep_set.body_sims.reserve(body_capacity);
-        sleep_set.contact_indices.reserve(contact_capacity);
-        sleep_set.joint_sims.reserve(joint_capacity);
+        sleep_set.body_sims.reserve_exact(body_capacity);
+        sleep_set.contact_indices.reserve_exact(contact_capacity);
+        sleep_set.joint_sims.reserve_exact(joint_capacity);
     }
 
     // move awake bodies to sleeping set

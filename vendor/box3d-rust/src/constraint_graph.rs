@@ -163,13 +163,16 @@ pub fn add_contact_to_graph(world: &mut crate::world::World, contact_id: i32) {
     let color = &mut world.constraint_graph.colors[color_index as usize];
     if is_scalar {
         debug_assert!(manifold_count < u16::MAX as i32);
-        color.contacts.push(ContactSpec {
-            contact_id,
-            manifold_start: 0,
-            manifold_count: manifold_count as u16,
-        });
+        crate::core::push_by_half(
+            &mut color.contacts,
+            ContactSpec {
+                contact_id,
+                manifold_start: 0,
+                manifold_count: manifold_count as u16,
+            },
+        );
     } else {
-        color.convex_contacts.push(contact_id);
+        crate::core::push_by_half(&mut color.convex_contacts, contact_id);
     }
 }
 
@@ -252,7 +255,7 @@ pub fn create_joint_in_graph(world: &mut crate::world::World, joint_id: i32) -> 
 
     let color = &mut world.constraint_graph.colors[color_index as usize];
     let local_index = color.joint_sims.len() as i32;
-    color.joint_sims.push(crate::joint::JointSim::default());
+    crate::core::push_by_half(&mut color.joint_sims, crate::joint::JointSim::default());
 
     let joint = &mut world.joints[joint_id as usize];
     joint.color_index = color_index;

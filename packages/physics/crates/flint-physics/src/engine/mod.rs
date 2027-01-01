@@ -16,6 +16,7 @@
 //! queries) and [`control`] (the character controller).
 
 pub(crate) mod arena;
+pub(crate) mod beside;
 mod body;
 pub mod character;
 mod collider;

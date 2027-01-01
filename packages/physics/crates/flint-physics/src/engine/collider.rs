@@ -387,6 +387,10 @@ impl ColliderSet {
         self.arena.iter().map(|(i, c)| (ColliderHandle(i), c))
     }
 
+    pub(crate) fn make_room(&mut self, more: usize) {
+        self.arena.make_room(more);
+    }
+
     pub(crate) fn insert_with_parent(
         &mut self,
         mut collider: Collider,
@@ -401,6 +405,10 @@ impl ColliderSet {
         collider.host = NULL_BODY_ID;
         collider.changes = changed::SHAPE;
         let handle = ColliderHandle(self.arena.insert(collider));
+        if body.colliders.is_empty() {
+            // Nearly every body has the one
+            body.colliders.reserve_exact(1);
+        }
         body.colliders.push(handle);
         body.changes |= body_changed::COLLIDERS | body_changed::MASS;
         self.changed.push(handle);

@@ -14,7 +14,8 @@ use crate::id::ShapeId;
 use crate::manifold::{
     collide_capsule_and_sphere, collide_capsules, collide_hull_and_capsule,
     collide_hull_and_sphere, collide_hulls_at_width, collide_spheres, make_feature_id,
-    LocalManifold, LocalManifoldPoint, Manifold, ManifoldPoint, SatCache, TriangleFeature,
+    ContactSurface, LocalManifold, LocalManifoldPoint, Manifold, ManifoldPoint, SatCache,
+    TriangleFeature,
 };
 use crate::math_functions::{
     add, inv_mul_world_transforms, make_matrix_from_quat, max_float, mul_mv, mul_world_transforms,
@@ -209,6 +210,8 @@ fn compute_convex_manifold(
     {
         let contact = &mut world.contacts[contact_id as usize];
         if contact.manifolds.is_empty() {
+            // Exactly the one: a Vec's first push makes room for four
+            contact.manifolds.reserve_exact(1);
             contact.manifolds.push(Manifold::default());
             old_points = [ManifoldPoint::default(); MAX_MANIFOLD_POINTS];
             old_count = 0;
@@ -311,33 +314,35 @@ fn update_convex_contact(
         .restitution_callback
         .unwrap_or(crate::world::default_restitution_callback);
 
-    world.contacts[contact_id as usize].friction = friction_cb(
-        material_a.friction,
-        material_a.user_material_id,
-        material_b.friction,
-        material_b.user_material_id,
-    );
-    world.contacts[contact_id as usize].restitution = restitution_cb(
-        material_a.restitution,
-        material_a.user_material_id,
-        material_b.restitution,
-        material_b.user_material_id,
-    );
-
-    if material_a.rolling_resistance > 0.0 || material_b.rolling_resistance > 0.0 {
-        let radius_a = shape_rolling_radius(geom_a);
-        let radius_b = shape_rolling_radius(geom_b);
-        let max_radius = max_float(radius_a, radius_b);
-        world.contacts[contact_id as usize].rolling_resistance =
-            max_float(material_a.rolling_resistance, material_b.rolling_resistance) * max_radius;
-    } else {
-        world.contacts[contact_id as usize].rolling_resistance = 0.0;
-    }
+    let rolling_resistance =
+        if material_a.rolling_resistance > 0.0 || material_b.rolling_resistance > 0.0 {
+            let radius_a = shape_rolling_radius(geom_a);
+            let radius_b = shape_rolling_radius(geom_b);
+            let max_radius = max_float(radius_a, radius_b);
+            max_float(material_a.rolling_resistance, material_b.rolling_resistance) * max_radius
+        } else {
+            0.0
+        };
 
     let tangent_velocity_a = rotate_vector(xf_a.q, material_a.tangent_velocity);
     let tangent_velocity_b = rotate_vector(xf_b.q, material_b.tangent_velocity);
-    world.contacts[contact_id as usize].tangent_velocity =
-        sub(tangent_velocity_a, tangent_velocity_b);
+
+    world.contacts[contact_id as usize].manifolds[0].surface = ContactSurface {
+        friction: friction_cb(
+            material_a.friction,
+            material_a.user_material_id,
+            material_b.friction,
+            material_b.user_material_id,
+        ),
+        restitution: restitution_cb(
+            material_a.restitution,
+            material_a.user_material_id,
+            material_b.restitution,
+            material_b.user_material_id,
+        ),
+        rolling_resistance,
+        tangent_velocity: sub(tangent_velocity_a, tangent_velocity_b),
+    };
 
     if world.pre_solve_fcn.is_some()
         && (world.contacts[contact_id as usize].flags & contact_flags::SIM_ENABLE_PRE_SOLVE_EVENTS)

@@ -84,7 +84,7 @@ with Flint's passes, "engine" the solver's share. Milliseconds a step, mean.
 | A ray | 853 ns | 730 ns |
 | A sphere cast | 18.6 us | 4.5 us |
 | An 80,000-triangle mesh collider | 16.7 MB | 11.2 MB |
-| 10,000 boxes a tenth of a metre apart, after a step | 57 MB | 68 MB |
+| 10,000 boxes a tenth of a metre apart, after a step | 57 MB | 68 MB, since 40 MB (below) |
 | 1,000 copies of one mesh, made in | 42 ms | 5 ms |
 
 ## Checked on
@@ -114,8 +114,26 @@ with Flint's passes, "engine" the solver's share. Milliseconds a step, mean.
 
 ## Consequences
 
-- **Memory per body is up by a fifth** (1.1 KB a box, with its contacts):
-  each body and collider has a record on each side.
+- **Memory per body was up by a fifth** (1.1 KB a box, with its contacts):
+  each body and collider has a record on each side. It is down by half since,
+  at the same speed or better and the same motion to the bit: what Flint kept
+  twice is kept once, and box3d-rust's arrays hold what they use
+  (`vendor/box3d-rust/README.md`, 7 to 10). Bytes held, counted at the
+  allocator (`tests/memory.rs`), before and after:
+
+  | Scene | Before | After |
+  |---|---|---|
+  | 2,000 boxes in a heap, asleep | 17.3 MB | 9.1 MB |
+  | 10,000 boxes a tenth of a metre apart, after a step | 83.2 MB | 39.6 MB |
+  | 2,500 boxes apart, asleep | 17.5 MB | 7.4 MB |
+  | 50 ragdolls, 500 driven joints | 3.4 MB | 2.2 MB |
+  | An 80,000-triangle mesh collider | 7.7 MB | 4.2 MB |
+
+  Tried or looked at, and left out: a pool for the solver's scratch (it is
+  freed after every step; a pool would hold it always), sharing the boxes'
+  shapes further (Box3D shares equal hulls already, Flint's share is 40
+  bytes), 16-bit rotations in a contact (the motion would differ), trimming
+  the contacts' free slots (one in ten, soon used again).
 - **What is fixed always stops a body**, `ccd` or not. A game that relied on
   tunnelling through a thin static wall has a wall now.
 - **A small bounce is none**: a landing slower than 0.35 m/s doesn't bounce,

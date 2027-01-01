@@ -20,8 +20,8 @@ use crate::distance::SimplexCache;
 use crate::geometry::ShapeType;
 use crate::height_field::convert_bytes_to_height_field;
 use crate::hull::convert_bytes_to_hull;
-use crate::manifold::{Manifold, ManifoldPoint, SatCache};
-use crate::math_functions::Aabb;
+use crate::manifold::{ContactSurface, Manifold, ManifoldPoint, SatCache};
+use crate::math_functions::{inv_mul_quat, Aabb, Transform};
 use crate::mesh::convert_bytes_to_mesh;
 use crate::recording::buffer::{RecBuffer, SnapReader};
 use crate::recording::registry::{get_slot, GeometryKind, GeometryRegistry, RegistrySlot};
@@ -61,6 +61,7 @@ pub fn des_manifold(r: &mut SnapReader<'_>) -> Manifold {
         *p = des_manifold_point(r);
     }
     Manifold {
+        surface: ContactSurface::default(),
         points,
         normal: r.vec3(),
         twist_impulse: r.f32(),
@@ -448,11 +449,15 @@ fn ser_contact_scalars(buf: &mut RecBuffer, c: &Contact) {
     buf.append_u32(c.flags);
     buf.append_quat(c.cached_rotation_a);
     buf.append_quat(c.cached_rotation_b);
-    buf.append_transform(c.cached_relative_pose);
-    buf.append_f32(c.friction);
-    buf.append_f32(c.restitution);
-    buf.append_f32(c.rolling_resistance);
-    buf.append_vec3(c.tangent_velocity);
+    buf.append_transform(Transform {
+        q: inv_mul_quat(c.cached_rotation_a, c.cached_rotation_b),
+        p: c.cached_relative_position,
+    });
+    let surface = c.surface();
+    buf.append_f32(surface.friction);
+    buf.append_f32(surface.restitution);
+    buf.append_f32(surface.rolling_resistance);
+    buf.append_vec3(surface.tangent_velocity);
     // geometry tag + convex cache / mesh query bounds
     match &c.geometry {
         ContactGeometry::Convex(cv) => {
@@ -477,7 +482,7 @@ pub fn des_contacts(r: &mut SnapReader<'_>) -> Vec<Contact> {
     }
     let mut out = Vec::with_capacity(count.max(0) as usize);
     for i in 0..count.max(0) {
-        let mut c = des_contact_scalars(r);
+        let (mut c, surface) = des_contact_scalars(r);
         let is_live = c.contact_id == i;
         let manifold_count = r.i32();
         if !r.ok {
@@ -488,6 +493,7 @@ pub fn des_contacts(r: &mut SnapReader<'_>) -> Vec<Contact> {
             for _ in 0..manifold_count {
                 mans.push(des_manifold(r));
             }
+            mans[0].surface = surface;
             c.manifolds = mans;
         } else {
             c.manifolds.clear();
@@ -505,17 +511,17 @@ pub fn des_contacts(r: &mut SnapReader<'_>) -> Vec<Contact> {
                 ContactGeometry::Mesh(m) => m.query_bounds,
                 _ => Aabb::default(),
             };
-            c.geometry = ContactGeometry::Mesh(MeshContact {
+            c.geometry = ContactGeometry::Mesh(Box::new(MeshContact {
                 triangle_cache,
                 query_bounds,
-            });
+            }));
         }
         out.push(c);
     }
     out
 }
 
-fn des_contact_scalars(r: &mut SnapReader<'_>) -> Contact {
+fn des_contact_scalars(r: &mut SnapReader<'_>) -> (Contact, ContactSurface) {
     let set_index = r.i32();
     let color_index = r.i32();
     let local_index = r.i32();
@@ -542,22 +548,24 @@ fn des_contact_scalars(r: &mut SnapReader<'_>) -> Contact {
     let flags = r.u32();
     let cached_rotation_a = r.quat();
     let cached_rotation_b = r.quat();
-    let cached_relative_pose = r.transform();
-    let friction = r.f32();
-    let restitution = r.f32();
-    let rolling_resistance = r.f32();
-    let tangent_velocity = r.vec3();
+    let cached_relative_position = r.transform().p;
+    let surface = ContactSurface {
+        friction: r.f32(),
+        restitution: r.f32(),
+        rolling_resistance: r.f32(),
+        tangent_velocity: r.vec3(),
+    };
     let geometry = match r.u8() {
         0 => ContactGeometry::Convex(ConvexContact {
             cache: des_contact_cache(r),
         }),
-        _ => ContactGeometry::Mesh(MeshContact {
+        _ => ContactGeometry::Mesh(Box::new(MeshContact {
             triangle_cache: Vec::new(),
             query_bounds: r.aabb(),
-        }),
+        })),
     };
     let generation = r.u32();
-    Contact {
+    let contact = Contact {
         set_index,
         color_index,
         local_index,
@@ -574,14 +582,11 @@ fn des_contact_scalars(r: &mut SnapReader<'_>) -> Contact {
         manifolds: Vec::new(),
         cached_rotation_a,
         cached_rotation_b,
-        cached_relative_pose,
-        friction,
-        restitution,
-        rolling_resistance,
-        tangent_velocity,
+        cached_relative_position,
         geometry,
         generation,
-    }
+    };
+    (contact, surface)
 }
 
 pub fn ser_graph_color(

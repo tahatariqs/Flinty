@@ -2,6 +2,8 @@
 //! names is the value it was made for or nothing, never a later one that
 //! took its place.
 
+use super::beside::{make_room, push_by_half};
+
 /// A slot and the use of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Index {
@@ -45,6 +47,10 @@ impl<T> Default for Arena<T> {
 }
 
 impl<T> Arena<T> {
+    pub(crate) fn make_room(&mut self, more: usize) {
+        make_room(&mut self.slots, more.saturating_sub(self.free.len()));
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.slots.len() - self.free.len()
     }
@@ -58,10 +64,13 @@ impl<T> Arena<T> {
                 generation: s.generation,
             };
         }
-        self.slots.push(Slot {
-            value: Some(value),
-            generation: 1,
-        });
+        push_by_half(
+            &mut self.slots,
+            Slot {
+                value: Some(value),
+                generation: 1,
+            },
+        );
         Index {
             slot: self.slots.len() as u32 - 1,
             generation: 1,

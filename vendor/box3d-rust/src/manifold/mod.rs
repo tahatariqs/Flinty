@@ -32,7 +32,7 @@ pub(crate) use triangle_hull::build_triangle_and_hull_face_contact;
 pub use triangle_hull::collide_triangle_and_hull;
 pub(crate) use types::MAX_CLIP_POINTS;
 pub use types::{
-    make_feature_id, make_feature_pair, FeatureOwner, FeaturePair, LocalManifold,
+    make_feature_id, make_feature_pair, ContactSurface, FeatureOwner, FeaturePair, LocalManifold,
     LocalManifoldPoint, Manifold, ManifoldPoint, SatCache, SeparatingFeature, TriangleFeature,
     FEATURE_PAIR_SINGLE, LOCAL_MANIFOLD_CAPACITY, MESH_CONTACT_DEEP, MESH_CONTACT_HULL_FACE,
     MESH_CONTACT_SNAPPED,

@@ -63,11 +63,14 @@ pub(crate) fn create_shape_internal(
     let shape_id = world.shape_id_pool.alloc_id();
 
     if shape_id == world.shapes.len() as i32 {
-        world.shapes.push(Shape::default());
-        world.fat_aabbs.push(Aabb {
-            lower_bound: VEC3_ZERO,
-            upper_bound: VEC3_ZERO,
-        });
+        crate::core::push_by_half(&mut world.shapes, Shape::default());
+        crate::core::push_by_half(
+            &mut world.fat_aabbs,
+            Aabb {
+                lower_bound: VEC3_ZERO,
+                upper_bound: VEC3_ZERO,
+            },
+        );
     } else {
         debug_assert!(world.shapes[shape_id as usize].id == NULL_INDEX);
     }

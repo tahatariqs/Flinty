@@ -3,13 +3,12 @@
 // SPDX-FileCopyrightText: 2025 Erin Catto
 // SPDX-License-Identifier: MIT
 
-use super::{contact_flags, Contact, ContactGeometry, MeshContact};
+use super::{contact_flags, Contact, ContactGeometry};
 use crate::body::body_flags;
 use crate::core::NULL_INDEX;
 use crate::events::ContactEndTouchEvent;
 use crate::geometry::ShapeType;
 use crate::id::{ContactId, ShapeId};
-use crate::math_functions::max_float;
 use crate::shape::{shape_flags, ShapeGeometry};
 use crate::solver_set::{AWAKE_SET, DISABLED_SET, STATIC_SET};
 use crate::table::shape_pair_key;
@@ -59,14 +58,6 @@ pub fn can_collide(type_a: ShapeType, type_b: ShapeType) -> bool {
 /// (b3InitializeContactRegisters)
 pub fn initialize_contact_registers() {}
 
-fn shape_radius(world: &World, shape_index: i32) -> f32 {
-    match &world.shapes[shape_index as usize].geometry {
-        crate::shape::ShapeGeometry::Sphere(s) => s.radius,
-        crate::shape::ShapeGeometry::Capsule(c) => c.radius,
-        _ => 0.0,
-    }
-}
-
 /// Create a contact between two shapes. (b3CreateContact)
 pub fn create_contact(world: &mut World, shape_id_a: i32, shape_id_b: i32, child_index: i32) {
     let type_a = world.shapes[shape_id_a as usize].shape_type();
@@ -97,7 +88,7 @@ pub fn create_contact(world: &mut World, shape_id_a: i32, shape_id_b: i32, child
 
     let contact_id = world.contact_id_pool.alloc_id();
     if contact_id == world.contacts.len() as i32 {
-        world.contacts.push(Contact::default());
+        crate::core::push_by_half(&mut world.contacts, Contact::default());
     }
 
     let local_index = world.solver_sets[set_index as usize].contact_indices.len() as i32;
@@ -124,8 +115,7 @@ pub fn create_contact(world: &mut World, shape_id_a: i32, shape_id_b: i32, child
 
     if type_a == ShapeType::Mesh || type_a == ShapeType::Height {
         world.contacts[contact_id as usize].flags |= contact_flags::SIM_MESH_CONTACT;
-        world.contacts[contact_id as usize].geometry =
-            ContactGeometry::Mesh(MeshContact::default());
+        world.contacts[contact_id as usize].geometry = ContactGeometry::Mesh(Box::default());
     } else if type_a == ShapeType::Compound {
         use crate::compound::{get_compound_child, ChildGeometry};
         let ShapeGeometry::Compound(compound) = &world.shapes[shape_id_a as usize].geometry else {
@@ -134,8 +124,7 @@ pub fn create_contact(world: &mut World, shape_id_a: i32, shape_id_b: i32, child
         let child = get_compound_child(compound, child_index);
         if matches!(child.geometry, ChildGeometry::Mesh(_)) {
             world.contacts[contact_id as usize].flags |= contact_flags::SIM_MESH_CONTACT;
-            world.contacts[contact_id as usize].geometry =
-                ContactGeometry::Mesh(MeshContact::default());
+            world.contacts[contact_id as usize].geometry = ContactGeometry::Mesh(Box::default());
         }
     }
 
@@ -220,19 +209,6 @@ pub fn create_contact(world: &mut World, shape_id_a: i32, shape_id_b: i32, child
         .contact_indices
         .push(contact_id);
 
-    let radius_a = shape_radius(world, shape_id_a);
-    let radius_b = shape_radius(world, shape_id_b);
-    let max_radius = max_float(radius_a, radius_b);
-
-    let rolling_a = world.shapes[shape_id_a as usize]
-        .get_material(0)
-        .rolling_resistance;
-    let rolling_b = world.shapes[shape_id_b as usize]
-        .get_material(0)
-        .rolling_resistance;
-    world.contacts[contact_id as usize].rolling_resistance =
-        max_float(rolling_a, rolling_b) * max_radius;
-
     if (world.shapes[shape_id_a as usize].flags & shape_flags::ENABLE_PRE_SOLVE_EVENTS) != 0
         || (world.shapes[shape_id_b as usize].flags & shape_flags::ENABLE_PRE_SOLVE_EVENTS) != 0
     {
@@ -258,7 +234,7 @@ pub fn destroy_contact(world: &mut World, contact_id: i32, wake_bodies: bool) {
     let pair_key = shape_pair_key(shape_id_a, shape_id_b, child_index);
     world.broad_phase.pair_set.remove_key(pair_key);
 
-    world.contacts[contact_id as usize].manifolds.clear();
+    world.contacts[contact_id as usize].manifolds = Vec::new();
 
     let body_id_a = edge_a.body_id;
     let body_id_b = edge_b.body_id;
@@ -326,9 +302,7 @@ pub fn destroy_contact(world: &mut World, contact_id: i32, wake_bodies: bool) {
     }
 
     if (flags & contact_flags::SIM_MESH_CONTACT) != 0 {
-        if let ContactGeometry::Mesh(mesh) = &mut world.contacts[contact_id as usize].geometry {
-            mesh.triangle_cache.clear();
-        }
+        world.contacts[contact_id as usize].geometry = ContactGeometry::default();
     }
 
     if world.contacts[contact_id as usize].island_id != NULL_INDEX {

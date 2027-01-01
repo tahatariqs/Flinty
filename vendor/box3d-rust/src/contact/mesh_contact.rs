@@ -34,7 +34,7 @@ fn mesh_contact_mut(geometry: &mut ContactGeometry) -> &mut MeshContact {
     match geometry {
         ContactGeometry::Mesh(m) => m,
         ContactGeometry::Convex(_) => {
-            *geometry = ContactGeometry::Mesh(MeshContact::default());
+            *geometry = ContactGeometry::Mesh(Box::default());
             match geometry {
                 ContactGeometry::Mesh(m) => m,
                 ContactGeometry::Convex(_) => unreachable!(),
@@ -117,7 +117,9 @@ pub fn compute_mesh_manifolds(
     let mut old_manifolds = [Manifold::default(); MAX_MANIFOLDS];
     old_manifolds[..contact.manifolds.len()].copy_from_slice(&contact.manifolds);
     contact.manifolds.clear();
+    contact.manifolds.reserve_exact(cluster_count);
     contact.manifolds.resize(cluster_count, Manifold::default());
+    contact.manifolds[0].surface = old_manifolds[0].surface;
     let mut consumed = [false; MAX_MANIFOLDS];
 
     let matrix_b = make_matrix_from_quat(xf_b.q);
@@ -273,21 +275,21 @@ fn apply_mesh_materials(
 
         if sample_count > 0.0 {
             let inv_count = 1.0 / sample_count;
-            let contact = &mut world.contacts[contact_id as usize];
-            contact.friction = inv_count * friction;
-            contact.restitution = inv_count * restitution;
+            let surface = &mut world.contacts[contact_id as usize].manifolds[0].surface;
+            surface.friction = inv_count * friction;
+            surface.restitution = inv_count * restitution;
             tangent_velocity_a = mul_sv(inv_count, tangent_velocity_a);
         }
     } else {
         let material_a = materials_a[0];
-        let contact = &mut world.contacts[contact_id as usize];
-        contact.friction = friction_cb(
+        let surface = &mut world.contacts[contact_id as usize].manifolds[0].surface;
+        surface.friction = friction_cb(
             material_a.friction,
             material_a.user_material_id,
             material_b.friction,
             material_b.user_material_id,
         );
-        contact.restitution = restitution_cb(
+        surface.restitution = restitution_cb(
             material_a.restitution,
             material_a.user_material_id,
             material_b.restitution,
@@ -305,11 +307,11 @@ fn apply_mesh_materials(
         _ => 0.0,
     };
 
-    let contact = &mut world.contacts[contact_id as usize];
-    contact.rolling_resistance = material_b.rolling_resistance * radius_b;
+    let surface = &mut world.contacts[contact_id as usize].manifolds[0].surface;
+    surface.rolling_resistance = material_b.rolling_resistance * radius_b;
 
     let tangent_velocity_b = rotate_vector(xf_b.q, material_b.tangent_velocity);
-    contact.tangent_velocity = sub(tangent_velocity_a, tangent_velocity_b);
+    surface.tangent_velocity = sub(tangent_velocity_a, tangent_velocity_b);
 }
 
 /// Apply hit-event flags after mesh manifold compute. (contact.c mesh branch)

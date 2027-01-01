@@ -71,6 +71,7 @@ pub fn prepare_one_contact(
         context.contact_softness
     };
 
+    let surface = contact.surface();
     let mut constraint = ContactConstraint {
         constraints: Vec::with_capacity(manifold_count as usize),
         contact_id: contact.contact_id,
@@ -82,14 +83,14 @@ pub fn prepare_one_contact(
         inv_i_b: i_b,
         softness,
         rolling_mass: invert_matrix(add_mm(i_a, i_b)),
-        friction: contact.friction,
-        restitution: contact.restitution,
-        rolling_resistance: contact.rolling_resistance,
+        friction: surface.friction,
+        restitution: surface.restitution,
+        rolling_resistance: surface.rolling_resistance,
         manifold_count,
     };
 
     // Only sample contact point normal velocity if needed.
-    let have_restitution = contact.restitution > 0.0;
+    let have_restitution = surface.restitution > 0.0;
     let hit_events = (contact.flags & contact_flags::SIM_ENABLE_HIT_EVENT) != 0;
     let sample_velocity = have_restitution || hit_events;
 
@@ -110,7 +111,7 @@ pub fn prepare_one_contact(
         }
     }
 
-    let tangent_velocity = contact.tangent_velocity;
+    let tangent_velocity = surface.tangent_velocity;
 
     for manifold_index in 0..manifold_count as usize {
         let manifold = &mut contact.manifolds[manifold_index];
@@ -255,7 +256,7 @@ pub fn prepare_mesh_contacts(
     for spec in mesh_specs {
         let contact = &mut contacts[spec.contact_id as usize];
         debug_assert!(contact.contact_id == spec.contact_id);
-        any_restitution = any_restitution || contact.restitution > 0.0;
+        any_restitution = any_restitution || contact.surface().restitution > 0.0;
         constraints.push(prepare_one_contact(
             contact,
             sims,

@@ -92,7 +92,7 @@ pub fn create_island(world: &mut World, set_index: i32) -> i32 {
     let island_id = world.island_id_pool.alloc_id();
 
     if island_id == world.islands.len() as i32 {
-        world.islands.push(Island::default());
+        crate::core::push_by_half(&mut world.islands, Island::default());
     } else {
         debug_assert!(world.islands[island_id as usize].set_index == NULL_INDEX);
     }

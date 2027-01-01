@@ -7,7 +7,7 @@ use crate::bitset::BitSet;
 use crate::dynamic_tree::{DynamicTree, TreeNode, TreeProxy};
 use crate::id_pool::IdPool;
 use crate::recording::buffer::{RecBuffer, SnapReader};
-use crate::table::{HashSet, SetItem};
+use crate::table::{key_hash, HashSet};
 use crate::types::Capacity;
 use crate::world::World;
 
@@ -74,13 +74,14 @@ pub fn des_bit_set(r: &mut SnapReader<'_>) -> BitSet {
 }
 
 pub fn ser_hash_set(buf: &mut RecBuffer, hs: &HashSet) {
-    let cap = hs.items.len() as u32;
+    let cap = hs.keys.len() as u32;
     buf.append_u32(cap);
     buf.append_u32(hs.count);
-    for item in &hs.items {
-        buf.append_u64(item.key);
-        buf.append_u32(item.hash);
-        buf.append_u32(0); // pad to 16 bytes like C SetItem
+    for &key in &hs.keys {
+        // As C's SetItem lies: the key, its hash, and padding to 16 bytes
+        buf.append_u64(key);
+        buf.append_u32(if key == 0 { 0 } else { key_hash(key) });
+        buf.append_u32(0);
     }
 }
 
@@ -97,18 +98,17 @@ pub fn des_hash_set(r: &mut SnapReader<'_>) -> HashSet {
     }
     if cap == 0 {
         return HashSet {
-            items: Vec::new(),
+            keys: Vec::new(),
             count: 0,
         };
     }
-    let mut items = Vec::with_capacity(cap as usize);
+    let mut keys = Vec::with_capacity(cap as usize);
     for _ in 0..cap {
-        let key = r.u64();
-        let hash = r.u32();
+        keys.push(r.u64());
+        let _hash = r.u32();
         let _pad = r.u32();
-        items.push(SetItem { key, hash });
     }
-    HashSet { items, count: cnt }
+    HashSet { keys, count: cnt }
 }
 
 // DynamicTree: version, scalars, then nodes and parents to nodeEnd and proxies at capacity.

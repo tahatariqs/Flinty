@@ -638,6 +638,25 @@ pub fn solve(world: &mut World, context: &StepContext) {
             try_sleep_island(world, island_id);
         }
 
+        if world.solver_sets[AWAKE_SET as usize].island_sims.len() < count {
+            give_back_awake(world);
+        }
+
         world.validate_solver_sets();
+    }
+}
+
+/// Let the arrays of what is awake shrink after islands fell asleep.
+fn give_back_awake(world: &mut World) {
+    use crate::core::give_back;
+    let awake = &mut world.solver_sets[AWAKE_SET as usize];
+    give_back(&mut awake.body_sims);
+    give_back(&mut awake.body_states);
+    give_back(&mut awake.contact_indices);
+    give_back(&mut awake.island_sims);
+    for color in &mut world.constraint_graph.colors {
+        give_back(&mut color.joint_sims);
+        give_back(&mut color.contacts);
+        give_back(&mut color.convex_contacts);
     }
 }
