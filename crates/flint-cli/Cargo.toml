@@ -78,7 +78,7 @@ packages = [
     "first-person", "flight", "flipbook", "grass", "invert", "kuwahara", "living", "music",
     "ocean", "palette-style", "panels", "particles", "pencil", "physics", "procgen",
     "reality", "rig", "rig-2d", "sprite", "terrain", "trail", "user-styles", "vehicle",
-    "watercolor",
+    "vr", "watercolor",
 ]
 packages-dialogs = ["flint-procgen-cli?/dialogs"]
 packages-gamepad = []
@@ -116,6 +116,7 @@ user-styles = [
     "flint-player/user-styles", "dep:flint-user-styles", "flint-user-styles?/cli",
 ]
 vehicle = ["physics", "flint-player/vehicle"]
+vr = ["physics", "flint-player/vr"]
 watercolor = ["flint-player/watercolor"]
 # package-sync:end
 sound = ["flint-player/sound", "packages-sound"]

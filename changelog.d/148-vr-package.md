@@ -1,0 +1,4 @@
+### Play in a headset: the `vr` package (ADR 0148)
+**Package.** vr
+**What changed.** A game that lists `vr = "*"` plays in a headset through OpenXR (SteamVR on Windows, Linux and a Steam Frame) with `--vr`, and in a simulated one with `--vr sim`. `vr_rig` is a player with a body who walks, turns, teleports and climbs; `vr_hand` is a hand Box3D moves, which takes, throws and holds with its pair; `vr_grab` and `vr_climb` say how; the `[vr]` table sets resolution, foveation and the window; the `vr` script module has the hands' buttons, haptics and recentring. `flint playtest` takes the packages' own player flags, so a track moves the simulated headset in a test. It has not been run on a real headset yet.
+**What to do.** Nothing for a game on a screen. For one in VR: list the package, give the scene a `vr_player` and two `vr_hand`s, and ship `openxr_loader.dll` beside the program on Windows (the book's Virtual Reality page).

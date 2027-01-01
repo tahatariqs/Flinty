@@ -69,6 +69,7 @@ pub mod game_core;
 pub mod headless_game;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod headless_hud;
+mod headset;
 // A HUD sprite past egui's default texture side, painted headless (#1838)
 #[cfg(test)]
 mod headless_hud_tests;
@@ -446,6 +447,8 @@ pub struct PlayerApp {
     /// (a test's), whose features are left as they are.
     render_features: Option<flint_package::render::Made>,
     camera: Camera,
+    /// The headset the run is seen in (ADR 0148), if it is
+    headset: headset::HeadsetSlot,
     /// Camera cuts, style tweens, the style reader and F4's look
     style: state::StyleState,
     /// The quality settings in force and the render scale's steps

@@ -58,6 +58,7 @@ mod heightfield_tests;
 mod held;
 #[cfg(test)]
 mod held_tests;
+mod hold;
 #[cfg(test)]
 mod joint_tests;
 #[cfg(test)]
@@ -90,6 +91,7 @@ use flint_core::resources::Resources;
 use flint_core::{EntityId, Result};
 use flint_ecs::FlintWorld;
 use flint_runtime::{EventBus, GameEvent};
+pub use hold::Hold;
 pub use layers::{CollisionLayers, LayerError, LayerMask};
 pub use nav::{NavGrid, NavSettings, NavStats};
 pub use push::Push;

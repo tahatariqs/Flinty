@@ -2026,6 +2026,7 @@ mod tests {
     const MUSIC: &str = "engine/packages/music/schemas";
     const TERRAIN: &str = "engine/packages/terrain/schemas";
     const VEHICLE: &str = "engine/packages/vehicle/schemas";
+    const VR: &str = "engine/packages/vr/schemas";
     // A standard package (#1973): in unless a list says `watercolor = false`
     const WATERCOLOR: &str = "engine/packages/watercolor/schemas";
     // A standard package (#1980): in unless a list says `pencil = false`
@@ -2212,7 +2213,7 @@ mod tests {
     /// and lists every package's schemas as before.
     #[test]
     fn with_no_packages_table_a_bundle_packs_every_package() {
-        let all = "living = \"*\"\nmusic = \"*\"\nai = \"*\"\nrig-2d = \"*\"\nvehicle = \"*\"\ncave = \"*\"\nflight = \"*\"\ntrail = \"*\"\n";
+        let all = "living = \"*\"\nmusic = \"*\"\nai = \"*\"\nrig-2d = \"*\"\nvehicle = \"*\"\ncave = \"*\"\nflight = \"*\"\ntrail = \"*\"\nvr = \"*\"\n";
         let no_table = package_game("no_table", None, OAKS);
         let every = package_game("every", Some(all), OAKS);
         let none = gather_game(&args(&no_table)).unwrap();
@@ -2244,6 +2245,7 @@ mod tests {
                 TERRAIN,
                 TRAIL,
                 VEHICLE,
+                VR,
                 WATERCOLOR
             ]
         );

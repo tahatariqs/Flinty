@@ -753,6 +753,7 @@ impl ApplicationHandler for PlayerApp {
         // A load that never reached a frame says how far it got (#1092)
         self.finish_load_reports();
         self.flush_persistent_store(true, "exit");
+        self.finish_headset();
     }
 }
 
@@ -784,8 +785,9 @@ impl PlayerApp {
     /// another monitor can have another refresh. `--no-pacing` (or its alias
     /// `FLINT_PACING=0`) turns it off (#1149).
     pub(super) fn update_vsync_pacing(&mut self) {
-        // On the web the frame-rate pacer sets the period (#140).
-        if self.frame_pacer.is_some() {
+        // On the web the frame-rate pacer sets the period (#140), and a
+        // headset its own (ADR 0148).
+        if self.frame_pacer.is_some() || self.headset.on() {
             return;
         }
         let on_vblank = self

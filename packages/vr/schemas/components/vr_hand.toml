@@ -1,0 +1,22 @@
+# A hand with a body (the vr package, ADR 0148): a dynamic `rigidbody` and a
+# `collider` that Box3D moves to where the player's own hand is, with no more
+# force than it has. So a wall stops it, what it touches is pushed, and what
+# is heavy comes slowly. Give the rigidbody `gravity_scale = 0` and a mass
+# about a hand's (0.5), and hang what is seen under it as children.
+#
+# The entity's axes are the controller's grip as OpenXR has it: a hand closed
+# about a rod points along -Z with it, +X is right, and the palm faces left
+# on the right hand. `offset`, `turn` and `palm` are the right hand's; the
+# left's are their mirror.
+
+[component.vr_hand]
+description = "A hand with a body, moved by physics to where the player's is: it pushes, picks up, throws and climbs (the vr package). Needs a dynamic rigidbody and a collider"
+
+[component.vr_hand.fields]
+side = { type = "enum", values = ["left", "right"], default = "right", description = "Which hand" }
+force = { type = "f32", default = 600.0, min = 0.0, description = "The most the hand pushes, pulls and lifts with, in newtons: 600 lifts some 60 kg. Two hands on a thing have both" }
+torque = { type = "f32", default = 40.0, min = 0.0, description = "The most it twists with, in newton metres: why a long heavy thing droops in one hand" }
+palm = { type = "vec3", default = [0.0, 0.0, 0.0], description = "Where it holds, in metres from its own middle" }
+reach = { type = "f32", default = 0.1, min = 0.01, max = 1.0, description = "How near the palm a thing must be for a closing hand to have it, in metres" }
+offset = { type = "vec3", default = [0.0, 0.0, 0.0], description = "Where the entity is, in metres from the controller's grip: to fit a hand's model" }
+turn = { type = "vec3", default = [0.0, 0.0, 0.0], description = "How the entity is turned from the controller's grip, in degrees" }

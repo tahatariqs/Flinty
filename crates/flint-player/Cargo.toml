@@ -47,7 +47,7 @@ packages = [
     "first-person", "flight", "flipbook", "grass", "invert", "kuwahara", "living", "music",
     "ocean", "palette-style", "panels", "particles", "pencil", "physics", "procgen",
     "reality", "rig", "rig-2d", "sprite", "terrain", "trail", "user-styles", "vehicle",
-    "watercolor",
+    "vr", "watercolor",
 ]
 packages-gamepad = []
 packages-sound = ["flint-audio?/device", "flint-music?/device"]
@@ -87,6 +87,7 @@ terrain = [
 trail = ["dep:flint-trail", "flint-trail?/player"]
 user-styles = ["dep:flint-user-styles", "flint-user-styles?/player"]
 vehicle = ["physics", "dep:flint-vehicle", "flint-vehicle?/player"]
+vr = ["physics", "dep:flint-vr", "flint-vr?/player"]
 watercolor = ["dep:flint-watercolor", "flint-watercolor?/player"]
 # package-sync:end
 # The always-on frame history (#1076): every frame's phases, clock, present,
@@ -183,6 +184,7 @@ flint-terrain = { workspace = true, optional = true }
 flint-trail = { workspace = true, optional = true }
 flint-user-styles = { workspace = true, optional = true }
 flint-vehicle = { path = "../../packages/vehicle/crates/flint-vehicle", optional = true }
+flint-vr = { path = "../../packages/vr/crates/flint-vr", optional = true }
 flint-watercolor = { workspace = true, optional = true }
 # package-sync:end
 

@@ -142,6 +142,14 @@ impl PlayerApp {
 
     pub(super) fn render(&mut self) {
         flint_core::scope!("render");
+        // A headset's eyes first: they wait for no window (ADR 0148)
+        self.draw_headset();
+        self.render_window();
+        self.end_headset_frame();
+    }
+
+    /// The window's frame.
+    fn render_window(&mut self) {
         // On Android, window may be None between suspended() and resumed()
         if self.window.is_none() {
             return;
@@ -269,18 +277,29 @@ impl PlayerApp {
             let targets = super::frame_capture::Targets::of(context, &output.texture, info);
             self.frame_captures.arm(renderer, &targets);
         }
+        // The window of a headset's run may show what an eye saw (ADR 0148)
+        let eyes = flint_package::headset::HeadsetGpu {
+            device: &context.device,
+            queue: &context.queue,
+            format: context.view_format,
+        };
+        let size = (context.config.width, context.config.height);
+        let shown =
+            super::headset::window_shown(&mut self.headset, eyes, &mut encoder, &view, size);
         // A scene of comic panels draws each panel's camera, submitting all
         // but the last itself (#880, ADR 0120); one view is one submission
-        renderer.encode_frame_to(
-            &context.device,
-            &context.queue,
-            &mut encoder,
-            // With its id, so bind groups over it are kept (#379)
-            context.depth_target(),
-            &self.camera,
-            &view,
-            Some(&self.core.world),
-        );
+        if !shown {
+            renderer.encode_frame_to(
+                &context.device,
+                &context.queue,
+                &mut encoder,
+                // With its id, so bind groups over it are kept (#379)
+                context.depth_target(),
+                &self.camera,
+                &view,
+                Some(&self.core.world),
+            );
+        }
         // A second look drawn over part of the frame, before the HUD (the
         // Living Props A/B split, #238)
         if !self.core.subsystems.is_empty() {
@@ -354,7 +373,15 @@ impl PlayerApp {
         // HUD draws into a non-sRGB view of the same texture (see
         // RenderContext::hud_view) so egui blends in display space.
         let hud_view = context.hud_view(&output.texture);
-        self.render_hud(&hud_view, &mut encoder);
+        // A headset's HUD is a panel in the world, and the window's over it
+        let format = context.hud_format;
+        match super::headset::hud_target(&mut self.headset, eyes, &mut encoder, size, format) {
+            Some(panel) => {
+                self.render_hud(&panel, &mut encoder);
+                super::headset::hud_drawn(&mut self.headset, &mut encoder, &hud_view);
+            }
+            None => self.render_hud(&hud_view, &mut encoder),
+        }
         // Presenting HDR, the HUD and the stage become the swapchain image
         // here (#1356); nothing on the sRGB swapchain
         if let Some(context) = &self.render_context {
@@ -668,6 +695,9 @@ impl PlayerApp {
         for line in self.subsystem_report() {
             tracing::info!(target: "report", "{line}");
         }
+        for line in self.headset_report() {
+            tracing::info!(target: "report", "{line}");
+        }
         // Every script error of the run, each once with its count (#693)
         for line in self.core.script.errors().summary() {
             tracing::info!(target: "report", "{line}");
@@ -780,6 +810,7 @@ impl PlayerApp {
 
     pub(super) fn tick(&mut self) {
         flint_core::scope!("tick");
+        self.begin_headset_frame();
         // A frame begins: the frame history's clock (#120, #1076).
         self.stats.perf.begin_frame();
         use super::perf::Phase;
@@ -1100,6 +1131,7 @@ impl PlayerApp {
     fn sync_renderer(&mut self) {
         flint_core::scope!("sync_renderer");
         self.poll_user_styles();
+        self.place_headset_camera();
 
         // The camera is final for the frame: a cut (a teleport, a jump to a
         // new shot) means the picture no longer follows on from the last

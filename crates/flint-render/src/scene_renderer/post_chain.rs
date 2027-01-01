@@ -166,7 +166,15 @@ impl SceneRenderer {
             targets.not_metered();
         }
         let mut exposure_state = None;
-        if metering {
+        // A headset's second eye sees by the first's adapted exposure (ADR
+        // 0148): stepped once a frame, and never one brighter than the other
+        let held = resources
+            .exposure
+            .get()
+            .filter(|_| metering && self.eye.hold_exposure);
+        if let Some(targets) = held {
+            exposure_state = Some(&*targets.state);
+        } else if metering {
             scopes.run_refusing(
                 crate::auto_exposure::LABEL,
                 encoder,

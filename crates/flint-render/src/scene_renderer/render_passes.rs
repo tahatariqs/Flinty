@@ -689,7 +689,16 @@ impl SceneRenderer {
             shadow_pass.write_off_uniforms(queue);
             return;
         }
+        // A headset's second eye looks through the first's maps (ADR 0148),
+        // fitted to a camera that covers both
+        if self.eye.keep_shadows && !shadow_pass.shadows_written_off {
+            return;
+        }
         shadow_pass.shadows_written_off = false;
+        let (camera, camera_pos) = match &self.eye.shadow_camera {
+            Some(both) => (both, both.position_array()),
+            None => (camera, camera_pos),
+        };
 
         let cascades = if sun_drawn {
             // Use the first directional light for shadows

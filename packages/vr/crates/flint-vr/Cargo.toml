@@ -1,0 +1,60 @@
+[package]
+name = "flint-vr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The VR package (ADR 0148): a headset through OpenXR and SteamVR, or a simulated one; hands on Box3D, and how a player moves"
+publish = false
+
+[features]
+default = []
+# Its player part (`player::PACKAGE`): the headset, the rig's subsystem and
+# the `vr` script module. flint-player's generated `vr` feature turns it on.
+player = [
+    "dep:flint-package", "dep:flint-physics", "dep:flint-ecs", "dep:flint-render",
+    "dep:flint-runtime", "dep:flint-script", "dep:rhai", "dep:toml", "dep:tracing",
+    "dep:clap", "dep:anyhow", "dep:wgpu", "dep:serde", "dep:web-time",
+    "dep:openxr", "dep:ash",
+]
+
+# The kernel and physics, as the vehicle package's (ADR 0140): the hands and
+# the player's body are `flint_physics::engine`'s.
+[dependencies]
+flint-core = { workspace = true }
+flint-package = { workspace = true, optional = true }
+flint-physics = { workspace = true, optional = true }
+flint-ecs = { workspace = true, optional = true }
+flint-render = { workspace = true, optional = true }
+flint-runtime = { workspace = true, optional = true }
+flint-script = { workspace = true, optional = true }
+rhai = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+web-time = { workspace = true, optional = true }
+
+# The OpenXR runtime (SteamVR's, Monado's): where one can be. The loader is
+# looked for when a run asks for a headset and never before, so a game with
+# this package starts on a machine with no OpenXR at all. `ash` is wgpu's own
+# Vulkan, which the runtime makes the device of.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+openxr = { version = "0.23", default-features = false, features = ["loaded"], optional = true }
+ash = { version = "0.38", default-features = false, features = ["loaded"], optional = true }
+
+[dev-dependencies]
+pollster = { workspace = true }
+flint-import = { workspace = true }
+
+[[test]]
+name = "headset"
+required-features = ["player"]
+
+[[test]]
+name = "openxr"
+required-features = ["player"]
+
+[lints]
+workspace = true

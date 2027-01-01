@@ -10,6 +10,7 @@ mod draw_list;
 mod draw_times;
 mod draws;
 mod extract;
+mod eye_views;
 mod features;
 mod fog_veil;
 mod frame;
@@ -39,6 +40,7 @@ pub use draw_list::Blend;
 use draw_list::{Draw, DrawItem, DrawList, Layer, Slot, Stage, VertexStage};
 pub(crate) use draw_times::DrawTimes;
 pub use draw_times::DrawTimesRead;
+pub use eye_views::{EyeShadows, EyeTarget, EyeView};
 pub(crate) use features::{CoreCx, EntitySink, ItemSink};
 pub(crate) use fog_veil::{FOG_VEIL_BLEND, FOG_VEIL_FORMAT};
 pub use frame::{DrawControls, DrawLimit, FrameInputs, SteppedPass, View2d};
@@ -460,6 +462,17 @@ impl Default for RendererConfig {
     }
 }
 
+/// What the headset eye being drawn takes of the one before it (ADR 0148).
+#[derive(Default)]
+struct EyeDraw {
+    /// The shadow maps as they are.
+    keep_shadows: bool,
+    /// The camera they are fitted to, in place of the eye's.
+    shadow_camera: Option<Camera>,
+    /// The adapted exposure as it is.
+    hold_exposure: bool,
+}
+
 /// Renders a FlintWorld to the screen
 pub struct SceneRenderer {
     /// The bind group layouts every scene pipeline is made against, made once.
@@ -550,6 +563,9 @@ pub struct SceneRenderer {
     /// The view composer and each of its views (ADR 0120, ADR 0141
     /// section 13): comic panels' page
     views: views::ViewState,
+    /// What the headset eye being drawn takes of the other (ADR 0148):
+    /// nothing, outside [`encode_eye`](Self::encode_eye).
+    eye: EyeDraw,
     /// Per-entity styles (#263): who is styled, how far, the mask and
     /// albedo passes (ADR 0118, #736).
     style_mask: style_mask::StyleMaskState,
@@ -789,6 +805,7 @@ impl SceneRenderer {
             draw_times: Default::default(),
             overdraw: Default::default(),
             views: views::ViewState::new(config.composer),
+            eye: EyeDraw::default(),
             style_mask: style_mask::StyleMaskState::new(),
             style_frame: Default::default(),
             fog_veil: fog_veil::FogVeilState::default(),

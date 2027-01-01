@@ -39,7 +39,7 @@ Flint uses an **edit -> validate -> play** loop (examples and flags: `crates/fli
 
 ## Architecture
 
-56-crate Cargo workspace (plus `tools/arch-analyzer`); a package's crates are in `packages/<name>/crates/` (#1554):
+57-crate Cargo workspace (plus `tools/arch-analyzer`); a package's crates are in `packages/<name>/crates/` (#1554):
 
 ```
 flint-cli           CLI binary. Commands: init, entity, scene, query, schema, script, edit, play, playtest, capture, check, frame, profile, env, describe, validate,
@@ -55,6 +55,7 @@ flint-player        Player: game loop, subsystems, egui HUD
   ├── flint-debug-ui F3/F4 debug panels
   ├── flint-vehicle  Vehicles: raycast wheels, arcade assists
   ├── flint-flight   Six-axis craft, chase camera
+  ├── flint-vr       OpenXR headsets, hands
   ├── flint-first-person Walker, eye
   ├── flint-package  Package API: Subsystem, its contexts
   ├── flint-script   Rhai scripting, hot-reload

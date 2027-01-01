@@ -1,0 +1,257 @@
+# The VR package's example (ADR 0148): a gym for two hands. A beanbag to throw
+# at a stack of blocks, a hammer with a handle, a beam for both hands, a
+# barrel too heavy to lift, and a wall of holds to a ledge.
+#
+#   flint play packages/vr/examples/hand_room/hand_room.scene.toml --vr
+#   flint play packages/vr/examples/hand_room/hand_room.scene.toml --vr sim \
+#     --vr-track packages/vr/examples/hand_room/playtests/tour.track.toml
+#   flint playtest packages/vr/examples/hand_room/hand_room.scene.toml --vr sim \
+#     --vr-track packages/vr/examples/hand_room/playtests/tour.track.toml \
+#     --test-script packages/vr/examples/hand_room/playtests/referee.rhai \
+#     --timeout 20
+#
+# The grip takes and lets go. The left stick walks, the right one turns, and
+# held forward it throws an arc: let go to land there. The menu button held for
+# a second lays the room about you again. Everything here is a box drawn
+# from its bounds.
+
+[scene]
+name = "Hand Room"
+version = "1.0"
+description = "The VR package's example: throw, hammer, lift with two hands, and climb"
+
+# In a headset where there is one, and from this camera where there isn't
+[vr]
+mode = "auto"
+hud_drop = 0.35
+
+[camera]
+position = [3.2, 2.6, 3.4]
+target = [-0.6, 1.0, -1.4]
+fov = 60.0
+
+[post_process]
+bloom_enabled = false
+exposure = 1.0
+ssao_enabled = true
+ssao_radius = 0.4
+ssao_intensity = 0.6
+
+[entities.sky]
+sky = { zenith_color = [0.30, 0.45, 0.70, 1.0], horizon_color = [0.86, 0.88, 0.86, 1.0], cloud_coverage = 0.3 }
+
+[entities.sun]
+transform = { position = [0.0, 20.0, 0.0] }
+light = { type = "directional", direction = [0.45, 0.8, 0.5], color = [1.0, 0.94, 0.84], intensity = 2.6 }
+
+# ------------------------------------------------------------------ the player
+
+[entities.player]
+archetype = "vr_player"
+transform = { position = [0.0, 0.0, 0.0] }
+
+[entities.left_hand]
+archetype = "vr_hand"
+vr_hand = { side = "left" }
+transform = { position = [-0.2, 1.0, -0.3] }
+bounds = { min = [-0.04, -0.03, -0.06], max = [0.04, 0.03, 0.06] }
+material = { color = [0.16, 0.17, 0.20, 1.0], roughness = 0.7 }
+
+[entities.left_thumb]
+parent = "left_hand"
+transform = { position = [0.05, 0.02, -0.02], rotation = [0.0, -20, 0.0] }
+bounds = { min = [-0.012, -0.012, -0.035], max = [0.012, 0.012, 0.035] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.6 }
+
+[entities.right_hand]
+archetype = "vr_hand"
+vr_hand = { side = "right" }
+transform = { position = [0.2, 1.0, -0.3] }
+bounds = { min = [-0.04, -0.03, -0.06], max = [0.04, 0.03, 0.06] }
+material = { color = [0.16, 0.17, 0.20, 1.0], roughness = 0.7 }
+
+[entities.right_thumb]
+parent = "right_hand"
+transform = { position = [-0.05, 0.02, -0.02], rotation = [0.0, 20, 0.0] }
+bounds = { min = [-0.012, -0.012, -0.035], max = [0.012, 0.012, 0.035] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.6 }
+
+# -------------------------------------------------------------------- the room
+
+[entities.floor]
+transform = { position = [0.0, -0.25, -1.0] }
+bounds = { min = [-6.0, -0.25, -6.0], max = [6.0, 0.25, 6.0] }
+material = { color = [0.55, 0.57, 0.56, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [12.0, 0.5, 12.0] }
+
+[entities.back_wall]
+transform = { position = [0.0, 1.5, -7.1] }
+bounds = { min = [-6.0, -1.5, -0.1], max = [6.0, 1.5, 0.1] }
+material = { color = [0.8, 0.78, 0.72, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [12.0, 3.0, 0.2] }
+
+[entities.right_wall]
+transform = { position = [6.1, 1.5, -1.0] }
+bounds = { min = [-0.1, -1.5, -6.0], max = [0.1, 1.5, 6.0] }
+material = { color = [0.8, 0.78, 0.72, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.2, 3.0, 12.0] }
+
+# ------------------------------------------------------------- what is taken
+
+[entities.table]
+transform = { position = [0.0, 0.45, -0.58] }
+bounds = { min = [-0.65, -0.45, -0.2], max = [0.65, 0.45, 0.2] }
+material = { color = [0.62, 0.44, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [1.3, 0.9, 0.4] }
+
+[entities.beanbag]
+transform = { position = [0.25, 0.95, -0.5] }
+bounds = { min = [-0.05, -0.05, -0.05], max = [0.05, 0.05, 0.05] }
+material = { color = [0.88, 0.3, 0.24, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.5 }
+collider = { shape = "box", size = [0.1, 0.1, 0.1], friction = 0.8 }
+
+# Taken by its handle, wherever it was touched
+[entities.hammer]
+transform = { position = [-0.3, 0.925, -0.55] }
+bounds = { min = [-0.025, -0.025, -0.17], max = [0.025, 0.025, 0.17] }
+material = { color = [0.3, 0.33, 0.4, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 1.2 }
+collider = { shape = "box", size = [0.05, 0.05, 0.34] }
+vr_grab = { hold = "handle", handle = [0.0, 0.0, 0.12] }
+
+[entities.plinth]
+transform = { position = [0.0, 0.5, -4.0] }
+bounds = { min = [-0.55, -0.5, -0.25], max = [0.55, 0.5, 0.25] }
+material = { color = [0.62, 0.44, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [1.1, 1.0, 0.5] }
+
+[entities.block_1]
+transform = { position = [-0.31, 1.13, -4.0] }
+bounds = { min = [-0.13, -0.13, -0.13], max = [0.13, 0.13, 0.13] }
+material = { color = [0.95, 0.72, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.4 }
+collider = { shape = "box", size = [0.26, 0.26, 0.26] }
+
+[entities.block_2]
+transform = { position = [0, 1.13, -4.0] }
+bounds = { min = [-0.13, -0.13, -0.13], max = [0.13, 0.13, 0.13] }
+material = { color = [0.35, 0.62, 0.66, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.4 }
+collider = { shape = "box", size = [0.26, 0.26, 0.26] }
+
+[entities.block_3]
+transform = { position = [0.31, 1.13, -4.0] }
+bounds = { min = [-0.13, -0.13, -0.13], max = [0.13, 0.13, 0.13] }
+material = { color = [0.95, 0.72, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.4 }
+collider = { shape = "box", size = [0.26, 0.26, 0.26] }
+
+[entities.block_4]
+transform = { position = [-0.155, 1.39, -4.0] }
+bounds = { min = [-0.13, -0.13, -0.13], max = [0.13, 0.13, 0.13] }
+material = { color = [0.35, 0.62, 0.66, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.4 }
+collider = { shape = "box", size = [0.26, 0.26, 0.26] }
+
+[entities.block_5]
+transform = { position = [0.155, 1.39, -4.0] }
+bounds = { min = [-0.13, -0.13, -0.13], max = [0.13, 0.13, 0.13] }
+material = { color = [0.95, 0.72, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.4 }
+collider = { shape = "box", size = [0.26, 0.26, 0.26] }
+
+[entities.block_6]
+transform = { position = [0, 1.65, -4.0] }
+bounds = { min = [-0.13, -0.13, -0.13], max = [0.13, 0.13, 0.13] }
+material = { color = [0.35, 0.62, 0.66, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 0.4 }
+collider = { shape = "box", size = [0.26, 0.26, 0.26] }
+
+[entities.rest_near]
+transform = { position = [2.3, 0.4, -0.2] }
+bounds = { min = [-0.15, -0.4, -0.15], max = [0.15, 0.4, 0.15] }
+material = { color = [0.62, 0.44, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.3, 0.8, 0.3] }
+
+[entities.rest_far]
+transform = { position = [2.3, 0.4, -2.0] }
+bounds = { min = [-0.15, -0.4, -0.15], max = [0.15, 0.4, 0.15] }
+material = { color = [0.62, 0.44, 0.28, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.3, 0.8, 0.3] }
+
+# Six kilos and two metres: one hand lifts an end, two carry it
+[entities.beam]
+transform = { position = [2.3, 0.85, -1.1] }
+bounds = { min = [-0.05, -0.05, -1.1], max = [0.05, 0.05, 1.1] }
+material = { color = [0.72, 0.56, 0.36, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 6.0 }
+collider = { shape = "box", size = [0.1, 0.1, 2.2], friction = 0.7 }
+
+# Pushed, tipped and never lifted
+[entities.barrel]
+transform = { position = [3.6, 0.45, -3.0] }
+bounds = { min = [-0.3, -0.45, -0.3], max = [0.3, 0.45, 0.3] }
+material = { color = [0.36, 0.42, 0.38, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "dynamic", mass = 140.0 }
+collider = { shape = "box", size = [0.6, 0.9, 0.6] }
+
+# ------------------------------------------------------------- what is climbed
+
+[entities.ledge]
+transform = { position = [-3.3, 1.2, 0.0] }
+bounds = { min = [-1.0, -1.2, -2.0], max = [1.0, 1.2, 2.0] }
+material = { color = [0.66, 0.6, 0.54, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [2.0, 2.4, 4.0] }
+
+[entities.hold_1]
+transform = { position = [-2.25, 1.5, -0.25] }
+bounds = { min = [-0.05, -0.04, -0.1], max = [0.05, 0.04, 0.1] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.1, 0.08, 0.2] }
+vr_climb = {}
+
+[entities.hold_2]
+transform = { position = [-2.25, 1.9, 0.25] }
+bounds = { min = [-0.05, -0.04, -0.1], max = [0.05, 0.04, 0.1] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.1, 0.08, 0.2] }
+vr_climb = {}
+
+[entities.hold_3]
+transform = { position = [-2.25, 2.4, -0.25] }
+bounds = { min = [-0.05, -0.04, -0.1], max = [0.05, 0.04, 0.1] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.85 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.1, 0.08, 0.2] }
+vr_climb = {}
+
+# The ladder's rails go on a metre over the ledge, to step off by
+[entities.rail_left]
+transform = { position = [-2.45, 2.9, 0.45] }
+bounds = { min = [-0.03, -0.5, -0.03], max = [0.03, 0.5, 0.03] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.6 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.06, 1.0, 0.06] }
+vr_climb = {}
+
+[entities.rail_right]
+transform = { position = [-2.45, 2.9, -0.45] }
+bounds = { min = [-0.03, -0.5, -0.03], max = [0.03, 0.5, 0.03] }
+material = { color = [0.93, 0.55, 0.26, 1.0], roughness = 0.6 }
+rigidbody = { body_type = "static" }
+collider = { shape = "box", size = [0.06, 1.0, 0.06] }
+vr_climb = {}
+
+[entities.game]
+script = { source = "hand_room.rhai" }

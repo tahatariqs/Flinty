@@ -205,6 +205,13 @@ impl PlayerApp {
         let Some(gpu) = self.offscreen else {
             return;
         };
+        // A headset's eyes (ADR 0148), before the target's own frame
+        self.draw_headset();
+        self.render_target(gpu);
+        self.end_headset_frame();
+    }
+
+    fn render_target(&mut self, gpu: &'static HeadlessContext) {
         self.lay_frame_looks();
         // A picture larger than the target (#2353), before the frame, as
         // the window's
@@ -218,15 +225,30 @@ impl PlayerApp {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Offscreen Frame Encoder"),
             });
-        renderer.encode_frame_to(
-            &gpu.device,
-            &gpu.queue,
+        let eyes = flint_package::headset::HeadsetGpu {
+            device: &gpu.device,
+            queue: &gpu.queue,
+            format: gpu.format,
+        };
+        let size = (gpu.width, gpu.height);
+        let shown = super::headset::window_shown(
+            &mut self.headset,
+            eyes,
             &mut encoder,
-            gpu.depth_target(),
-            &self.camera,
             &gpu.color_view,
-            Some(&self.core.world),
+            size,
         );
+        if !shown {
+            renderer.encode_frame_to(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                gpu.depth_target(),
+                &self.camera,
+                &gpu.color_view,
+                Some(&self.core.world),
+            );
+        }
         if !self.core.subsystems.is_empty() {
             let mut ctx = EncodeCtx {
                 encoder: &mut encoder,
@@ -276,7 +298,14 @@ impl PlayerApp {
             format: Some(gpu.format.remove_srgb_suffix()),
             ..Default::default()
         });
-        self.render_hud(&hud_view, &mut encoder);
+        let format = gpu.format.remove_srgb_suffix();
+        match super::headset::hud_target(&mut self.headset, eyes, &mut encoder, size, format) {
+            Some(panel) => {
+                self.render_hud(&panel, &mut encoder);
+                super::headset::hud_drawn(&mut self.headset, &mut encoder, &hud_view);
+            }
+            None => self.render_hud(&hud_view, &mut encoder),
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if grab {
             let place = super::frame_grab::GrabPlace {

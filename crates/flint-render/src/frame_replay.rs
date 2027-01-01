@@ -597,6 +597,7 @@ impl FrameInputsState {
             world_lines: inputs
                 .world_lines
                 .iter()
+                .chain(inputs.more_lines.iter().copied().flatten())
                 .map(|l| WorldLineState {
                     a: l.a,
                     b: l.b,
@@ -659,6 +660,7 @@ impl OwnedFrameInputs {
                 aspect_ratio: s.view_2d_aspect_ratio,
             },
             world_lines: &self.world_lines,
+            more_lines: Vec::new(),
             draw_controls: None,
             style_field: &s.style_field,
             features,
