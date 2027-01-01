@@ -29,8 +29,8 @@ pub use cast::{compute_height_field_aabb, ray_cast_height_field, shape_cast_heig
 pub use create::{create_height_field, destroy_height_field};
 pub use factory::{create_grid, create_wave, dump_height_data, load_height_field};
 pub(crate) use neighbors::{
-    get_height_field_neighbor_normal, get_height_field_vertex_triangles,
-    is_height_field_vertex_convex,
+    get_height_field_neighbor_normal, get_height_field_vertex_triangles, is_height_field_seam,
+    is_height_field_vertex_convex, is_on_height_field_seam,
 };
 pub use query::{collide_mover_and_height_field, overlap_height_field, query_height_field};
 pub use triangle::{get_height_field_material, get_height_field_triangle};

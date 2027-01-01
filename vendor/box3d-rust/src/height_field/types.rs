@@ -94,6 +94,10 @@ pub struct HeightFieldData {
     /// One bit per grid point, set when the vertex is convex (neither flat nor concave),
     /// `(height_count + 7) / 8` bytes.
     pub vertex_bits: Vec<u8>,
+    /// Flint: the field is one tile of a larger ground. Its border is taken to go on in the
+    /// plane of each border triangle, so a shape crossing to the next tile isn't held or
+    /// turned by the border's edges. Not in C, and not serialized.
+    pub seamless: bool,
 }
 
 impl Default for HeightFieldData {
@@ -119,6 +123,7 @@ impl Default for HeightFieldData {
             material_indices: Vec::new(),
             flags: Vec::new(),
             vertex_bits: Vec::new(),
+            seamless: false,
         }
     }
 }
@@ -276,6 +281,7 @@ pub fn convert_bytes_to_height_field(bytes: &[u8]) -> Option<HeightFieldData> {
         material_indices,
         flags,
         vertex_bits,
+        seamless: false,
     })
 }
 

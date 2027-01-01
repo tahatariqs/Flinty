@@ -12,7 +12,9 @@
 use crate::constants::{linear_slop, overlap_slop};
 use crate::core::NULL_INDEX;
 use crate::distance::{make_proxy, shape_distance, DistanceInput, SimplexCache};
-use crate::height_field::{get_height_field_triangle, get_height_field_vertex_triangles};
+use crate::height_field::{
+    get_height_field_triangle, get_height_field_vertex_triangles, is_height_field_seam,
+};
 use crate::hull::{get_hull_points, HullData};
 use crate::manifold::{
     make_feature_pair, FeatureOwner, FeaturePair, LocalManifold, TriangleFeature,
@@ -165,7 +167,15 @@ fn is_in_vertex_cone(
                 return false;
             }
 
-            if get_neighbor_normal(shape, fan_index, edge_indices[j]).is_none() {
+            if is_height_field_seam(height_field, fan_index, edge_indices[j]) {
+                // Flint: the next tile goes on in this triangle's plane, and has what leans over it
+                let fan_normal =
+                    make_normal_from_points(fan.vertices[0], fan.vertices[1], fan.vertices[2]);
+                let along = if j == 0 { edges[j] } else { neg(edges[j]) };
+                if dot(mesh_normal, cross(normalize(along), fan_normal)) > tolerance {
+                    return false;
+                }
+            } else if get_neighbor_normal(shape, fan_index, edge_indices[j]).is_none() {
                 // Cliff at boundary or hole.
                 let fan_normal =
                     make_normal_from_points(fan.vertices[0], fan.vertices[1], fan.vertices[2]);

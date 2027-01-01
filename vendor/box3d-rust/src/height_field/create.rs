@@ -66,6 +66,7 @@ pub fn create_height_field(data: &HeightFieldDef) -> HeightFieldData {
         material_indices: vec![0; cell_count],
         flags: vec![0; triangle_count],
         vertex_bits: vec![0; vertex_bit_count],
+        seamless: false,
     };
 
     debug_assert!(data.global_minimum_height <= data.global_maximum_height);

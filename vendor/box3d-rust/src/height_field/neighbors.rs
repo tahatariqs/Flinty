@@ -11,6 +11,7 @@ use super::types::{
     get_height_field_material_indices, get_height_field_triangle_count, HeightFieldData,
     HEIGHT_FIELD_HOLE,
 };
+use crate::manifold::TriangleFeature;
 use crate::math_functions::{cross, normalize, sub, Vec3};
 
 /// The normal of the triangle across an edge. `edge_index` 0, 1, 2 is the edge from vertex
@@ -26,27 +27,17 @@ pub(crate) fn get_height_field_neighbor_normal(
     );
     debug_assert!((0..3).contains(&edge_index));
 
-    let mut edge_index = edge_index;
-    if height_field.clockwise {
-        // Reflected
-        edge_index = 2 - edge_index;
-    }
-
+    let (row, column, odd) = neighbor_cell(height_field, triangle_index, edge_index);
     let cell_column_count = height_field.column_count - 1;
-    let cell_row_count = height_field.row_count - 1;
-    let cell_index = triangle_index >> 1;
-    let mut row = cell_index / cell_column_count;
-    let mut column = cell_index - row * cell_column_count;
-    let odd = (triangle_index & 1) == 1;
 
-    // Get the row and column for the neighbor cell.
-    if edge_index == 0 {
-        column += if odd { 1 } else { -1 };
-    } else if edge_index == 2 {
-        row += if odd { 1 } else { -1 };
-    }
-
-    if row < 0 || row >= cell_row_count || column < 0 || column >= cell_column_count {
+    if is_outside(height_field, row, column) {
+        if height_field.seamless {
+            // Flint: the next tile goes on from here
+            let triangle = get_height_field_triangle(height_field, triangle_index);
+            let e1 = sub(triangle.vertices[1], triangle.vertices[0]);
+            let e2 = sub(triangle.vertices[2], triangle.vertices[0]);
+            return Some(normalize(cross(e1, e2)));
+        }
         return None;
     }
 
@@ -62,6 +53,85 @@ pub(crate) fn get_height_field_neighbor_normal(
     let e1 = sub(neighbor.vertices[1], neighbor.vertices[0]);
     let e2 = sub(neighbor.vertices[2], neighbor.vertices[0]);
     Some(normalize(cross(e1, e2)))
+}
+
+/// The row and column of the cell across an edge of a triangle, which may be off the grid,
+/// and whether the triangle is its own cell's odd one.
+fn neighbor_cell(
+    height_field: &HeightFieldData,
+    triangle_index: i32,
+    edge_index: i32,
+) -> (i32, i32, bool) {
+    let mut edge_index = edge_index;
+    if height_field.clockwise {
+        // Reflected
+        edge_index = 2 - edge_index;
+    }
+
+    let cell_column_count = height_field.column_count - 1;
+    let cell_index = triangle_index >> 1;
+    let mut row = cell_index / cell_column_count;
+    let mut column = cell_index - row * cell_column_count;
+    let odd = (triangle_index & 1) == 1;
+
+    // Get the row and column for the neighbor cell.
+    if edge_index == 0 {
+        column += if odd { 1 } else { -1 };
+    } else if edge_index == 2 {
+        row += if odd { 1 } else { -1 };
+    }
+
+    (row, column, odd)
+}
+
+fn is_outside(height_field: &HeightFieldData, row: i32, column: i32) -> bool {
+    row < 0
+        || row >= height_field.row_count - 1
+        || column < 0
+        || column >= height_field.column_count - 1
+}
+
+/// Flint: is this edge on the border of a field that the next tile goes on from
+/// ([`HeightFieldData::seamless`])?
+pub(crate) fn is_height_field_seam(
+    height_field: &HeightFieldData,
+    triangle_index: i32,
+    edge_index: i32,
+) -> bool {
+    let (row, column, _) = neighbor_cell(height_field, triangle_index, edge_index);
+    height_field.seamless && is_outside(height_field, row, column)
+}
+
+fn is_border_point(height_field: &HeightFieldData, vertex: i32) -> bool {
+    let (row, column) = (
+        vertex / height_field.column_count,
+        vertex % height_field.column_count,
+    );
+    row == 0
+        || column == 0
+        || row == height_field.row_count - 1
+        || column == height_field.column_count - 1
+}
+
+/// Flint: is this edge or corner of a triangle on such a border?
+pub(crate) fn is_on_height_field_seam(
+    height_field: &HeightFieldData,
+    triangle_index: i32,
+    feature: TriangleFeature,
+) -> bool {
+    if !height_field.seamless {
+        return false;
+    }
+    let triangle = get_height_field_triangle(height_field, triangle_index);
+    match feature {
+        TriangleFeature::Edge1 => is_height_field_seam(height_field, triangle_index, 0),
+        TriangleFeature::Edge2 => is_height_field_seam(height_field, triangle_index, 1),
+        TriangleFeature::Edge3 => is_height_field_seam(height_field, triangle_index, 2),
+        TriangleFeature::Vertex1 => is_border_point(height_field, triangle.i1),
+        TriangleFeature::Vertex2 => is_border_point(height_field, triangle.i2),
+        TriangleFeature::Vertex3 => is_border_point(height_field, triangle.i3),
+        _ => false,
+    }
 }
 
 /// Is a corner of the triangle a convex vertex (neither flat nor concave)?
@@ -94,6 +164,10 @@ pub(crate) fn is_height_field_vertex_convex(
 
     let index =
         row * column_count + column + offsets[(triangle_index & 1) as usize][vertex_index as usize];
+    if height_field.seamless && is_border_point(height_field, index) {
+        // Flint: the next tile goes on from here
+        return false;
+    }
     let vertex_bits = &height_field.vertex_bits;
     (vertex_bits[(index >> 3) as usize] & (1 << (index & 7))) != 0
 }

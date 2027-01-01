@@ -22,6 +22,7 @@ use crate::constants::{
 use crate::core::NULL_INDEX;
 use crate::distance::SimplexCache;
 use crate::geometry::{Capsule, Sphere};
+use crate::height_field::is_on_height_field_seam;
 use crate::hull::{get_hull_points, HullData};
 use crate::manifold::{
     build_triangle_and_capsule_face_contact, build_triangle_and_hull_face_contact,
@@ -92,6 +93,32 @@ fn ensure_simplex(cache: &mut ContactCache) -> &mut SimplexCache {
     match cache {
         ContactCache::Simplex(s) => s,
         ContactCache::Sat(_) => unreachable!(),
+    }
+}
+
+/// Flint: how far a shape may sink at a seam before the seam holds it, as a share of its
+/// inner radius: more than a fast body sinks into ground that curves, little enough to be
+/// nothing to look at.
+const SEAM_SINK: f32 = 0.1;
+
+/// Flint: how far along `normal` the nearest of the shape is, and its inner radius.
+fn lowest_along(shape: &ConvexShape<'_>, normal: Vec3) -> (f32, f32) {
+    match shape {
+        ConvexShape::Sphere(sphere) => {
+            let radius = sphere.radius;
+            (dot(normal, sphere.center) - radius, radius)
+        }
+        ConvexShape::Capsule(capsule) => {
+            let ends = [capsule.center1, capsule.center2].map(|end| dot(normal, end));
+            (min_float(ends[0], ends[1]) - capsule.radius, capsule.radius)
+        }
+        ConvexShape::Hull(hull) => {
+            let lowest = get_hull_points(hull)
+                .iter()
+                .map(|&point| dot(normal, point))
+                .fold(f32::MAX, min_float);
+            (lowest, hull.inner_radius)
+        }
     }
 }
 
@@ -299,6 +326,22 @@ pub(super) fn collide_mesh_triangles(
                         // Experiments show that in this case the neighbor should snap the
                         // normal.
                         result = NeighborResult::Snap;
+                    }
+                }
+            }
+
+            // Flint: a border the next tile goes on from has the contact to itself once the shape
+            // is well under the plane it would go on in, since no next tile is holding it up
+            // there: a ridge, or the end of the ground.
+            if let TriangleShape::HeightField(field) = shape_a {
+                if result != NeighborResult::Admit
+                    && is_on_height_field_seam(field, triangle_index, manifold.feature)
+                {
+                    let normal = make_normal_from_points(vertices[0], vertices[1], vertices[2]);
+                    let (lowest, radius) = lowest_along(shape_b, normal);
+                    let under = dot(normal, vertices[0]) - lowest;
+                    if under > max_float(linear_slop, SEAM_SINK * radius) {
+                        result = NeighborResult::Admit;
                     }
                 }
             }

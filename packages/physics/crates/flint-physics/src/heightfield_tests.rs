@@ -284,7 +284,105 @@ fn a_ball_rolled_across_a_chunk_seam_does_not_hop() {
         field < 0.005,
         "the heightfield's ball rose {field} m at x = {field_at}"
     );
-    // What the test is for: the chunks' trimesh threw it 0.19 m up off a
-    // cell edge at x = 42 (measured on Rapier 0.22)
+    // What the test is for: the chunks' trimesh throws it 0.6 m up off a
+    // cell edge (Rapier's threw it 0.19)
     assert!(mesh > 0.05, "the trimesh's ball rose only {mesh} m");
+}
+
+/// `body` (its `rigidbody` and `collider`) let go over a ground 64 x 16 m,
+/// 8 m in from its west end, for 5 s: where it is at each step. The ground
+/// is `height(x)`, a sample a metre, as `tiles` fields side by side.
+fn crossed_tiles(tiles: usize, height: impl Fn(f32) -> f32, body: &str) -> Vec<[f32; 3]> {
+    let mut world = FlintWorld::new();
+    let mut sys = PhysicsSystem::new();
+    let quads = 64 / tiles;
+    for tile in 0..tiles {
+        let field = StaticHeightfield {
+            columns: quads + 1,
+            rows: 17,
+            heights: (0..17)
+                .flat_map(|_| (0..=quads).map(|i| (tile * quads + i) as f32))
+                .map(&height)
+                .collect(),
+            width: quads as f32,
+            depth: 16.0,
+            origin: [(tile * quads) as f32, 0.0, 0.0],
+        };
+        let id = world.spawn(format!("tile_{tile}")).unwrap();
+        sys.register_static_heightfield(id, &field, 0.8, 0.0);
+    }
+    let y = height(8.0) + 0.52;
+    let body = format!("[transform]\nposition = [8.0, {y}, 8.4]\n{body}");
+    let id = spawn(&mut world, "body", &body);
+    sys.initialize(&mut world).unwrap();
+    (0..300)
+        .map(|_| {
+            sys.step(&mut world, DT);
+            let p = world.get_transform(id).unwrap().position;
+            [p.x, p.y, p.z]
+        })
+        .collect()
+}
+
+const BALL: &str = "[rigidbody]\nbody_type = \"dynamic\"\nmass = 1.0\n\
+     [collider]\nshape = \"sphere\"\nsize = [1.0, 1.0, 1.0]\nfriction = 0.8\n";
+const CRATE: &str = "[rigidbody]\nbody_type = \"dynamic\"\nmass = 1.0\n\
+     [collider]\nshape = \"box\"\nsize = [1.0, 1.0, 1.0]\nfriction = 0.1\n\
+     friction_combine = \"min\"\n";
+
+/// The most `a` and `b` are apart, along the ground and over it. (Sideways
+/// a ball drifts by what little the two grounds' rounding differs.)
+fn apart(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_body_crossing_from_one_tile_to_the_next_moves_as_on_one_ground() {
+    let slope = |x: f32| (64.0 - x) * 0.25;
+    for (name, body) in [("ball", BALL), ("crate", CRATE)] {
+        let (one, four) = (crossed_tiles(1, slope, body), crossed_tiles(4, slope, body));
+        let (end, off) = (one.last().unwrap()[0], apart(&one, &four));
+        eprintln!("{name}: reached x = {end}, at most {off} m off on the tiles");
+        assert!(end > 18.0, "the {name} crosses the border at 16: {end}");
+        assert!(off < 0.03, "a tile's border moved the {name} {off} m");
+    }
+}
+
+/// A tile's border is taken to go on level with it: one that is a ridge, or
+/// where the ground ends, must hold a body all the same.
+#[test]
+fn a_ridge_on_a_tiles_border_holds_what_crosses_it() {
+    for (name, body) in [("ball", BALL), ("crate", CRATE)] {
+        for fall in [0.3f32, 0.6, 1.0] {
+            // Down a little to the ridge at x = 16, then steeply
+            let ridge = |x: f32| {
+                if x < 16.0 {
+                    20.0 - x * 0.2
+                } else {
+                    20.0 - 3.2 - (x - 16.0) * (0.2 + fall)
+                }
+            };
+            let (one, two) = (crossed_tiles(1, ridge, body), crossed_tiles(4, ridge, body));
+            let lowest = |path: &[[f32; 3]]| {
+                path.iter()
+                    .filter(|p| (p[0] - 16.0).abs() < 2.0)
+                    .map(|p| p[1] - ridge(p[0]))
+                    .fold(f32::MAX, f32::min)
+            };
+            let (on_one, on_two) = (lowest(&one), lowest(&two));
+            eprintln!(
+                "{name}, a ridge {fall}: {on_one} m over it on one ground, {on_two} on two; \
+                 {} m apart by the end",
+                apart(&one, &two)
+            );
+            assert!(one.last().unwrap()[0] > 18.0, "{name}: {:?}", one.last());
+            assert!(
+                on_two > on_one - 0.02,
+                "the {name} sinks into a ridge of {fall}: {on_two} m, {on_one} on one ground"
+            );
+        }
+    }
 }

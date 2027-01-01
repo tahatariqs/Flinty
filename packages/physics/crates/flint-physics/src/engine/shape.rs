@@ -294,7 +294,7 @@ impl HeightField {
         for h in &mut turned {
             *h += half_step;
         }
-        let data = create_height_field(&HeightFieldDef {
+        let mut data = create_height_field(&HeightFieldDef {
             heights: turned,
             scale: Vec3 {
                 x: depth / (rows - 1) as Real,
@@ -307,6 +307,9 @@ impl HeightField {
             global_maximum_height: high,
             ..Default::default()
         });
+        // A ground may be one tile of many: what rolls off its border rolls
+        // onto the next, not over an edge
+        data.seamless = true;
         Some(Self {
             data: Arc::new(data),
             size: [width, depth],
