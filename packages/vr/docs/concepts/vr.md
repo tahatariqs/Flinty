@@ -29,8 +29,8 @@ What has been run, and on what. A row that says *not yet on a headset* is writte
 | | Tested on | On a real headset |
 |---|---|---|
 | The eyes, the HUD's panel, the window, 6DoF head tracking, the frame loop | The simulated headset, and Monado's OpenXR runtime on Linux with Vulkan's validation layer on | not yet |
-| SteamVR on Windows and on Linux | It builds for both; the calls are those Monado runs | not yet |
-| Steam Frame (Linux on ARM) | It builds for it | not yet |
+| SteamVR on Windows and on Linux | Built and run on Linux, where the calls are those Monado runs; on Windows the package's code is compiler-checked, and no game has been built or run | not yet |
+| Steam Frame (Linux on ARM) | The package's code is compiler-checked for it; no game has been built or run | not yet |
 | Each controller's buttons, pads and haptics | The paths are held to OpenXR's registry (the Steam Frame's to Valve's page); what they do is played in the simulated headset | not yet |
 | Hands, grabbing, throwing, climbing, walking, turning, teleporting, recentring | The simulated headset, in physics | not yet |
 | Foveation and the resolution that follows the frame rate | The simulated headset, and Monado | not yet |
