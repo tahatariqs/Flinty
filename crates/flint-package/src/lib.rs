@@ -49,6 +49,7 @@ pub mod bind;
 pub mod cli;
 mod context;
 pub mod debug_view;
+pub mod headset;
 pub mod hud;
 mod launch;
 pub mod note;
@@ -70,6 +71,7 @@ pub use context::{
 /// The run's typed values: flint-core's since #1616, so flint-script can
 /// lend them to a script call (ADR 0138 decision 1).
 pub use flint_core::resources::Resources;
+pub use headset::{Headset, HeadsetPoint};
 pub use hud::DebugHud;
 pub use launch::PackageFlags;
 pub use note::Note;

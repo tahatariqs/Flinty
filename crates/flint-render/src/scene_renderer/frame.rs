@@ -76,6 +76,9 @@ pub struct FrameInputs<'a> {
     pub view_2d: View2d,
     /// Depth-tested script lines (ADR 0083), widths in logical points.
     pub world_lines: &'a [flint_core::world_line::WorldLine],
+    /// More of them, a slice for each subsystem that draws some (a headset
+    /// player's teleport arc, ADR 0148).
+    pub more_lines: Vec<&'a [flint_core::world_line::WorldLine]>,
     /// A frame debugger's controls over what is drawn (#1089): entities
     /// left out of every pass, and one pass stopped after its Nth draw.
     /// Debug only: `None`, every frame a game draws, changes nothing.
@@ -194,6 +197,7 @@ impl Default for FrameInputs<'_> {
             pixels_per_point: 1.0,
             view_2d: View2d::default(),
             world_lines: &[],
+            more_lines: Vec::new(),
             draw_controls: None,
             style_field: &[],
             features: Default::default(),
@@ -325,6 +329,9 @@ impl SceneRenderer {
         self.set_shallow_wooze(inputs.shallow_wooze.iter().copied());
         self.world_lines.clear();
         self.world_lines.extend_from_slice(inputs.world_lines);
+        for lines in &inputs.more_lines {
+            self.world_lines.extend_from_slice(lines);
+        }
         self.world_line_px_per_point = inputs.pixels_per_point;
         self.draws.set_controls(inputs.draw_controls);
         // The field (#859) before the world is read, so the ids that follow

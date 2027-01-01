@@ -1953,7 +1953,7 @@ impl PhysicsSync {
                     Isometry::from(Translation::from(a_p)),
                     Isometry::from(Translation::from(a_c)),
                 ),
-                JointKind::Fixed => (
+                JointKind::Fixed | JointKind::Free => (
                     Isometry::from_parts(a_p.coords.into(), quat_to_na(rel_quat)),
                     Isometry::from(Translation::from(a_c)),
                 ),
@@ -2118,7 +2118,9 @@ impl PhysicsSync {
                     na::UnitQuaternion::from_scaled_axis(Vector::x() * joint::twist(&rel, 0))
                 }
                 JointKind::Spherical => rel,
-                JointKind::Prismatic | JointKind::Fixed => na::UnitQuaternion::identity(),
+                JointKind::Prismatic | JointKind::Fixed | JointKind::Free => {
+                    na::UnitQuaternion::identity()
+                }
             };
             let anchor = f1.translation.vector + axis * slide;
             let mut pose =
@@ -2132,7 +2134,7 @@ impl PhysicsSync {
             let angvel = match data.kind {
                 JointKind::Hinge => w1 + axis * (w2 - w1).dot(&axis),
                 JointKind::Spherical => *w2,
-                JointKind::Prismatic | JointKind::Fixed => *w1,
+                JointKind::Prismatic | JointKind::Fixed | JointKind::Free => *w1,
             };
             let carried = b1.velocity_at_point(&anchor.into());
             let mut own = Vector::zeros();

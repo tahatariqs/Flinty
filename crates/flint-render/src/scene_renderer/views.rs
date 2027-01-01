@@ -47,6 +47,18 @@ pub(crate) struct ViewSlot {
     features: Vec<Option<Box<dyn Any + Send>>>,
 }
 
+impl ViewSlot {
+    /// Trade the exposure the two views adapted to (#1891).
+    pub(super) fn trade_exposure(&mut self, other: &mut ViewSlot) {
+        if let (Some(a), Some(b)) = (
+            self.postprocess_resources.as_mut(),
+            other.postprocess_resources.as_mut(),
+        ) {
+            std::mem::swap(&mut a.exposure, &mut b.exposure);
+        }
+    }
+}
+
 /// One view's picture, its depth and its view of the frame.
 struct ViewTarget {
     size: (u32, u32),
@@ -81,6 +93,9 @@ pub(crate) struct ViewState {
     /// Style history a capture holds for a view by name (#1938), until the
     /// view is drawn: then it is the view's own, in its `ViewStyles`.
     pending_history: HashMap<String, Vec<crate::stylize::history::ImportedHistory>>,
+    /// Counts the changes of render features, whose share a kept view
+    /// holds, and of scenes, whose history it does.
+    epoch: u64,
 }
 
 impl ViewState {
@@ -97,6 +112,13 @@ impl ViewState {
         self.composer = composer;
         self.targets.clear();
         self.drawn.clear();
+        self.epoch += 1;
+    }
+
+    /// Another number once a view kept by a host (an [`EyeView`](super::EyeView))
+    /// has to be made again.
+    pub(super) fn features_epoch(&self) -> u64 {
+        self.epoch
     }
 
     pub(crate) fn has_composer(&self) -> bool {
@@ -119,6 +141,7 @@ impl SceneRenderer {
         self.views.base = base.cloned();
         self.views.targets.clear();
         self.views.drawn.clear();
+        self.views.epoch += 1;
         let scope = self.asset_scope();
         let looks = Looks {
             base: self.views.base.as_ref(),
@@ -288,10 +311,7 @@ impl SceneRenderer {
         if self.device_lost || size.0 == 0 || size.1 == 0 {
             return;
         }
-        let mut slot = ViewSlot {
-            features: self.features.list.iter().map(|f| f.new_view()).collect(),
-            ..Default::default()
-        };
+        let mut slot = self.new_slot();
         self.swap_view(&mut slot);
         self.resize_postprocess(device, size.0, size.1);
         let window_points = (self.pixels_per_point, self.world_line_px_per_point);
@@ -498,10 +518,7 @@ impl SceneRenderer {
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         let picture = composer.picture(device, &color_view);
-        let mut slot = ViewSlot {
-            features: self.features.list.iter().map(|f| f.new_view()).collect(),
-            ..Default::default()
-        };
+        let mut slot = self.new_slot();
         self.swap_view(&mut slot);
         self.resize_postprocess(device, size.0, size.1);
         self.swap_view(&mut slot);
@@ -589,8 +606,16 @@ impl SceneRenderer {
         said
     }
 
+    /// An empty slot, each render feature's share of it made.
+    pub(super) fn new_slot(&self) -> ViewSlot {
+        ViewSlot {
+            features: self.features.list.iter().map(|f| f.new_view()).collect(),
+            ..Default::default()
+        }
+    }
+
     /// Trade the renderer's view of the frame for `slot`'s.
-    fn swap_view(&mut self, slot: &mut ViewSlot) {
+    pub(super) fn swap_view(&mut self, slot: &mut ViewSlot) {
         use std::mem::swap;
         swap(
             &mut self.postprocess_resources,

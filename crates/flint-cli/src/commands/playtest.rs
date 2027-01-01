@@ -104,6 +104,11 @@ pub struct PlaytestArgs {
     /// Without it: the project's flint.toml `schemas`, else discovery
     #[arg(long, action = clap::ArgAction::Append)]
     pub schemas: Vec<String>,
+
+    /// The packages' own player flags, as `flint play` has them (vr's
+    /// `--vr sim --vr-track`), added and read by the launcher
+    #[arg(skip)]
+    pub packages: flint_package::PackageFlags,
 }
 
 /// What the run is fed besides the scene, apart so the args struct stays
@@ -416,6 +421,7 @@ pub fn run(args: PlaytestArgs) -> Result<()> {
     options.pictures_dir = args.drawn.pictures_dir.clone();
     options.save_from = args.save_from.clone();
     (options.stage, options.post_sets) = stage(&args.fed.set);
+    options.packages = args.packages.clone();
 
     output::progress!("playtest: {}", args.scene);
     let mut report = flint_player::playtest(&options);

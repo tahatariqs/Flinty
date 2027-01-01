@@ -172,6 +172,7 @@ impl PlayerApp {
             scene_renderer: None,
             render_features: Default::default(),
             camera: Camera::new(),
+            headset: Default::default(),
             style: Default::default(),
             quality: Default::default(),
             frame_pacer: None,
@@ -808,11 +809,18 @@ impl PlayerApp {
         })?;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let render_context = load_report::timed(Stage::Device, String::new, || {
-                pollster::block_on(RenderContext::with_present(
-                    window.clone(),
-                    crate::present_args::present_options(&self.launch),
-                ))
+            // A headset's runtime may open the GPU itself (ADR 0148), and
+            // its refresh paces the frame: the window then shows what it
+            // can, and never makes the eyes wait
+            let parts = self.open_headset()?;
+            let mut present = crate::present_args::present_options(&self.launch);
+            if self.headset.on() {
+                present.vsync = flint_render::Vsync::Off;
+                present.hdr = flint_render::HdrWish::Off;
+            }
+            let render_context = load_report::timed(Stage::Device, String::new, || match parts {
+                Some(parts) => RenderContext::with_parts(window.clone(), present, parts),
+                None => pollster::block_on(RenderContext::with_present(window.clone(), present)),
             })
             .context("Failed to initialize render context")?;
             self.finish_initialize(window, render_context)
@@ -876,6 +884,7 @@ impl PlayerApp {
         self.render_context = Some(render_context);
         self.scene_renderer = Some(scene_renderer);
         self.update_vsync_pacing();
+        self.start_headset()?;
         // Quality settings (FlintKart#55; FLINT_SHADOWS, FLINT_SHADOW_RES and
         // the rest) before any script's on_init, so get_quality() and
         // gpu_info() answer from the first frame.

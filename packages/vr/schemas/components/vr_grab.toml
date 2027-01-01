@@ -1,0 +1,14 @@
+# How a hand holds a thing (the vr package). A dynamic body needs none to be
+# picked up (`vr_rig.grabs`): this says how, or that it isn't.
+
+[component.vr_grab]
+description = "How a vr_hand holds this body: where it likes or by a handle, by one hand or two, and how far it is thrown (the vr package)"
+
+[component.vr_grab.fields]
+enabled = { type = "bool", default = true, description = "false: no hand picks it up, and one that has it lets go" }
+hold = { type = "enum", values = ["free", "handle"], default = "free", description = "free: held where it was touched; handle: the handle comes to the palm (the second hand of two still holds where it touched)" }
+handle = { type = "vec3", default = [0.0, 0.0, 0.0], description = "The handle's place on the thing, in its own metres" }
+handle_turn = { type = "vec3", default = [0.0, 0.0, 0.0], description = "How the handle is turned on the thing, in degrees: with none the thing's -Z goes where the fist's does" }
+two_handed = { type = "bool", default = true, description = "Both hands may hold it, and steer it by the line between them; false, the second hand takes it from the first" }
+throw_scale = { type = "f32", default = 1.0, min = 0.0, description = "How much of the hand's speed it keeps as it is let go" }
+break_distance = { type = "f32", default = 0.5, min = 0.05, description = "It slips out once the player's hand is this far from where it is held, in metres: it is caught on something, or too heavy" }

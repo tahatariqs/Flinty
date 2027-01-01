@@ -6,14 +6,14 @@ use super::convert::b_pose;
 use super::math::{Isometry, Matrix, Point, Real, Rotation, UnitVector, Vector};
 use box3d_rust::id::{BodyId, JointId, NULL_JOINT_ID};
 use box3d_rust::joint::{
-    create_prismatic_joint, create_revolute_joint, create_spherical_joint, create_weld_joint,
-    joint_set_drive, prismatic_joint_enable_limit, prismatic_joint_set_limits,
+    create_filter_joint, create_prismatic_joint, create_revolute_joint, create_spherical_joint,
+    create_weld_joint, joint_set_drive, prismatic_joint_enable_limit, prismatic_joint_set_limits,
     revolute_joint_enable_limit, revolute_joint_set_limits, spherical_joint_enable_twist_limit,
     spherical_joint_set_twist_limits, JointDrive,
 };
 use box3d_rust::types::{
-    default_prismatic_joint_def, default_revolute_joint_def, default_spherical_joint_def,
-    default_weld_joint_def, JointDef,
+    default_filter_joint_def, default_prismatic_joint_def, default_revolute_joint_def,
+    default_spherical_joint_def, default_weld_joint_def, JointDef,
 };
 use box3d_rust::world::World;
 use nalgebra::UnitQuaternion;
@@ -29,6 +29,8 @@ pub(crate) enum JointKind {
     Spherical,
     /// Does neither
     Fixed,
+    /// Is free: the two only don't meet each other while it lasts
+    Free,
 }
 
 /// The pull toward a target: an angle in radians, or a distance.
@@ -91,7 +93,7 @@ impl Joint {
                 let apart = f2.translation.vector - f1.translation.vector;
                 Some(apart.dot(&(f1.rotation * Vector::x())))
             }
-            JointKind::Spherical | JointKind::Fixed => None,
+            JointKind::Spherical | JointKind::Fixed | JointKind::Free => None,
         }
     }
 }
@@ -282,12 +284,17 @@ impl Joint {
                 fill(&mut def.base);
                 create_weld_joint(world, &def)
             }
+            JointKind::Free => {
+                let mut def = default_filter_joint_def();
+                fill(&mut def.base);
+                create_filter_joint(world, &def)
+            }
         }
     }
 
     /// Its motor and its limits.
     fn tune(&self, world: &mut World, id: JointId) {
-        if self.kind == JointKind::Fixed {
+        if matches!(self.kind, JointKind::Fixed | JointKind::Free) {
             return;
         }
         let drive = self.motor.map(|m| JointDrive {
@@ -318,7 +325,7 @@ impl Joint {
                     spherical_joint_set_twist_limits(world, id, low, high);
                 }
             }
-            JointKind::Fixed => {}
+            JointKind::Fixed | JointKind::Free => {}
         }
     }
 }

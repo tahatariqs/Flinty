@@ -1,0 +1,6 @@
+[archetype.vr_player]
+description = "The player in a headset: a body that walks, turns, teleports and climbs"
+components = ["transform", "vr_rig"]
+
+[archetype.vr_player.defaults.vr_rig]
+enabled = true

@@ -60,6 +60,27 @@ pub struct RenderContext {
     pub hdr: Option<crate::hdr_output::HdrOutput>,
 }
 
+/// A GPU someone else opened: a headset's runtime says which adapter it is
+/// plugged into and makes the device on it (ADR 0148), and the window and
+/// the renderer draw with that one.
+pub struct GpuParts {
+    pub instance: wgpu::Instance,
+    pub adapter: wgpu::Adapter,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+impl GpuParts {
+    /// What a device Flint draws with is asked for: what
+    /// [`RenderContext`] asks its own.
+    pub fn wanted(adapter: &wgpu::Adapter) -> (wgpu::Features, wgpu::Limits) {
+        (
+            adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            wgpu::Limits::default(),
+        )
+    }
+}
+
 /// The present mode wgpu configures for `requested` on a surface offering
 /// `supported`: an `Auto` mode is the first of its list the surface has,
 /// as wgpu-core picks it (`AutoVsync`: FifoRelaxed, Fifo; `AutoNoVsync`:
@@ -202,8 +223,6 @@ impl RenderContext {
         window: Arc<Window>,
         present: PresentOptions,
     ) -> Result<Self, RenderError> {
-        let size = window.inner_size();
-
         let instance = crate::gpu_select::instance();
 
         let surface = instance
@@ -239,6 +258,49 @@ impl RenderContext {
             .await
             .map_err(|e| RenderError::DeviceCreation(e.to_string()))?;
 
+        let parts = GpuParts {
+            instance,
+            adapter,
+            device,
+            queue,
+        };
+        Ok(Self::configured(&window, present, surface, parts))
+    }
+
+    /// [`with_present`](Self::with_present) drawing with a GPU already
+    /// open: an error when it can't present to this window.
+    pub fn with_parts(
+        window: Arc<Window>,
+        present: PresentOptions,
+        parts: GpuParts,
+    ) -> Result<Self, RenderError> {
+        let surface = parts
+            .instance
+            .create_surface(window.clone())
+            .map_err(|e| RenderError::SurfaceCreation(e.to_string()))?;
+        if surface.get_capabilities(&parts.adapter).formats.is_empty() {
+            return Err(RenderError::SurfaceCreation(format!(
+                "{} can't present to this window",
+                parts.adapter.get_info().name
+            )));
+        }
+        Ok(Self::configured(&window, present, surface, parts))
+    }
+
+    /// The window's swapchain on `surface`, and the context over it.
+    fn configured(
+        window: &Window,
+        present: PresentOptions,
+        surface: wgpu::Surface<'static>,
+        parts: GpuParts,
+    ) -> Self {
+        let GpuParts {
+            instance,
+            adapter,
+            device,
+            queue,
+        } = parts;
+        let size = window.inner_size();
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
             .formats
@@ -364,7 +426,7 @@ impl RenderContext {
             None => (view_format, surface_format.remove_srgb_suffix()),
         };
 
-        Ok(Self {
+        Self {
             surface,
             device,
             queue,
@@ -380,7 +442,7 @@ impl RenderContext {
             supported_present_modes: surface_caps.present_modes.clone(),
             output,
             hdr,
-        })
+        }
     }
 
     /// The view of a swapchain texture that scene passes draw into, in

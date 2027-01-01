@@ -1,0 +1,9 @@
+# What a hand can hang from (the vr package): a collider that doesn't move, or
+# moves of its own (kinematic, a lift, a swinging beam: the climber goes with
+# it).
+
+[component.vr_climb]
+description = "A collider a vr_hand can climb: closing on it holds the hand there and the arm moves the player (the vr package)"
+
+[component.vr_climb.fields]
+enabled = { type = "bool", default = true, description = "false: no hand holds it, and one that does lets go" }

@@ -1,0 +1,19 @@
+[archetype.vr_hand]
+description = "A hand with a body, for a headset's controller: set vr_hand.side"
+components = ["transform", "rigidbody", "collider", "vr_hand"]
+
+[archetype.vr_hand.defaults.transform]
+position = [0.0, 1.0, 0.0]
+
+[archetype.vr_hand.defaults.rigidbody]
+body_type = "dynamic"
+mass = 0.5
+gravity_scale = 0.0
+
+[archetype.vr_hand.defaults.collider]
+shape = "box"
+size = [0.08, 0.06, 0.12]
+friction = 0.8
+
+[archetype.vr_hand.defaults.vr_hand]
+side = "right"

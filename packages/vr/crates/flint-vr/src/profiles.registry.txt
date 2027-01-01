@@ -1,0 +1,257 @@
+# What each controller may be bound to: the OpenXR registry's interaction
+# profiles (KhronosGroup/OpenXR-SDK specification/registry/xr.xml, 1.1.67).
+# Each profile, then its components; `left` and `right` for one hand alone.
+/interaction_profiles/khr/simple_controller
+  /input/select/click
+  /input/menu/click
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/htc/vive_controller
+  /input/system/click
+  /input/squeeze/click
+  /input/menu/click
+  /input/trigger/click
+  /input/trigger/value
+  /input/trackpad
+  /input/trackpad/x
+  /input/trackpad/y
+  /input/trackpad/click
+  /input/trackpad/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/oculus/touch_controller
+  left /input/x/click
+  left /input/x/touch
+  left /input/y/click
+  left /input/y/touch
+  left /input/menu/click
+  right /input/a/click
+  right /input/a/touch
+  right /input/b/click
+  right /input/b/touch
+  right /input/system/click
+  /input/squeeze/value
+  /input/trigger/value
+  /input/trigger/touch
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/thumbrest/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/valve/index_controller
+  /input/system/click
+  /input/system/touch
+  /input/a/click
+  /input/a/touch
+  /input/b/click
+  /input/b/touch
+  /input/squeeze/value
+  /input/squeeze/force
+  /input/trigger/click
+  /input/trigger/value
+  /input/trigger/touch
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/trackpad
+  /input/trackpad/x
+  /input/trackpad/y
+  /input/trackpad/force
+  /input/trackpad/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/bytedance/pico_neo3_controller
+  left /input/x/click
+  left /input/x/touch
+  left /input/y/click
+  left /input/y/touch
+  right /input/a/click
+  right /input/a/touch
+  right /input/b/click
+  right /input/b/touch
+  /input/system/click
+  /input/menu/click
+  /input/squeeze/click
+  /input/squeeze/value
+  /input/trigger/click
+  /input/trigger/touch
+  /input/trigger/value
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/bytedance/pico4_controller
+  left /input/x/click
+  left /input/x/touch
+  left /input/y/click
+  left /input/menu/click
+  left /input/y/touch
+  right /input/a/click
+  right /input/a/touch
+  right /input/b/click
+  right /input/b/touch
+  /input/system/click
+  /input/squeeze/click
+  /input/squeeze/value
+  /input/trigger/click
+  /input/trigger/touch
+  /input/trigger/value
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/bytedance/pico_ultra_controller_bd
+  left /input/x/click
+  left /input/x/touch
+  left /input/y/click
+  left /input/menu/click
+  left /input/y/touch
+  right /input/a/click
+  right /input/a/touch
+  right /input/b/click
+  right /input/b/touch
+  /input/system/click
+  /input/squeeze/click
+  /input/squeeze/value
+  /input/trigger/click
+  /input/trigger/touch
+  /input/trigger/value
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/aim/pose
+  /input/grip/pose
+  /input/grip_surface/pose
+  /output/haptic
+/interaction_profiles/facebook/touch_controller_pro
+  left /input/x/click
+  left /input/x/touch
+  left /input/y/click
+  left /input/y/touch
+  left /input/menu/click
+  right /input/a/click
+  right /input/a/touch
+  right /input/b/click
+  right /input/b/touch
+  right /input/system/click
+  /input/squeeze/value
+  /input/trigger/value
+  /input/trigger/touch
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/thumbrest/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+  /input/thumbrest/force
+  /input/stylus_fb/force
+  /input/trigger/curl_fb
+  /input/trigger/slide_fb
+  /input/thumb_fb/proximity_fb
+  /input/trigger/proximity_fb
+  /output/haptic_trigger_fb
+  /output/haptic_thumb_fb
+/interaction_profiles/khr/generic_controller
+  /input/primary/click
+  /input/secondary/click
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/squeeze/value
+  /input/trigger/value
+  /input/grip/pose
+  /input/grip_surface/pose
+  /input/aim/pose
+  /output/haptic
+/interaction_profiles/meta/touch_controller_plus
+  left /input/x/click
+  left /input/x/touch
+  left /input/y/click
+  left /input/y/touch
+  left /input/menu/click
+  right /input/a/click
+  right /input/a/touch
+  right /input/b/click
+  right /input/b/touch
+  right /input/system/click
+  /input/squeeze/value
+  /input/trigger/value
+  /input/trigger/touch
+  /input/thumbstick
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick/click
+  /input/thumbstick/touch
+  /input/thumbrest/touch
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic
+  /input/thumb_meta/proximity_meta
+  /input/trigger/proximity_meta
+  /input/trigger/curl_meta
+  /input/trigger/slide_meta
+  /input/trigger/force
+# Not in the registry yet: XR_VALVE_frame_controller_interaction, as Valve's
+# Steam Frame documentation for developers lists it.
+/interaction_profiles/valve/frame_controller_valve
+  left /input/dpad_up/touch
+  left /input/dpad_up/click
+  left /input/dpad_left/touch
+  left /input/dpad_left/click
+  left /input/dpad_down/touch
+  left /input/dpad_down/click
+  left /input/dpad_right/touch
+  left /input/dpad_right/click
+  left /input/view/touch
+  left /input/view/click
+  right /input/a/touch
+  right /input/a/click
+  right /input/b/touch
+  right /input/b/click
+  right /input/x/touch
+  right /input/x/click
+  right /input/y/touch
+  right /input/y/click
+  right /input/menu/touch
+  right /input/menu/click
+  /input/system/touch
+  /input/system/click
+  /input/bumper/touch
+  /input/bumper/click
+  /input/squeeze/touch
+  /input/squeeze/click
+  /input/squeeze/value
+  /input/trigger/touch
+  /input/trigger/click
+  /input/trigger/value
+  /input/thumbstick/touch
+  /input/thumbstick/click
+  /input/thumbstick/x
+  /input/thumbstick/y
+  /input/thumbstick
+  /input/grip/pose
+  /input/aim/pose
+  /output/haptic

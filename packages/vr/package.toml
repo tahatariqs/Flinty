@@ -1,0 +1,52 @@
+# Virtual reality (ADR 0148): a game played in a headset, through OpenXR
+# (SteamVR, on a PC or on a Steam Frame) or in a simulated one. A feature:
+# off unless a game lists `vr = "*"`, and a game that lists it still plays
+# on its screen unless a run asks for a headset (`--vr on`, or the scene's
+# `[vr] mode`): no library is looked for, no subsystem is built.
+#
+# Three things are here. The headset itself (the eyes, the controllers, the
+# window beside it) is behind the kernel's `flint_package::Headset`, and a
+# scene needs nothing for it: the head moves about its camera. A `vr_rig` is
+# the player with a body, who walks, turns, teleports and climbs. A
+# `vr_hand` is a hand with a body, which Box3D moves: it stops at a wall and
+# holds what it closes on.
+#
+# Its crate is in this folder: crates/flint-vr, whose `player` feature is
+# all of it (`flint_vr::player::PACKAGE`, named by `[rust]` below).
+
+[package]
+name = "vr"
+version = "0.1.0"
+tier = "feature"
+summary = "A game in a headset through OpenXR and SteamVR, with physical hands, or in a simulated one"
+engine = ">=0.1, <0.3"
+
+# Its hands and its player are physics bodies
+[requires]
+physics = "*"
+
+[build]
+features = ["vr"]
+
+[rust]
+player = "flint-vr"
+
+[provides]
+crates = ["flint-vr"]
+components = ["vr_rig", "vr_hand", "vr_grab", "vr_climb"]
+archetypes = ["vr_player", "vr_hand"]
+scene_tables = ["vr"]
+script_modules = ["vr"]
+# Every function those modules declare (#1641)
+script_functions = [
+    "vr_active", "vr_button", "vr_focused", "vr_grounded", "vr_hand", "vr_haptic", "vr_head",
+    "vr_held", "vr_let_go", "vr_pointer", "vr_pressed", "vr_put", "vr_recenter", "vr_stat",
+    "vr_value"
+]
+
+# What a player built without it still knows (ADR 0137 decision 8): a scene
+# with the components above hears once that its player and hands stay put, and
+# a game state may name the `vr` policy in any build.
+[without]
+does = "stay where they are, on the screen"
+policies = ["vr"]

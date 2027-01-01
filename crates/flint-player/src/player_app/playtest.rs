@@ -189,6 +189,9 @@ pub struct PlaytestOptions {
     /// Post and style keys laid over every post config the run makes
     /// (#2315), as [`LaunchOptions::post_sets`](super::LaunchOptions::post_sets).
     pub post_sets: Vec<PostSet>,
+    /// The packages' own flags, as [`PlayerArgs::packages`](crate::PlayerArgs::packages)
+    /// has a player's: vr's `--vr sim --vr-track` (ADR 0148).
+    pub packages: flint_package::PackageFlags,
 }
 
 impl PlaytestOptions {
@@ -217,6 +220,7 @@ impl PlaytestOptions {
             save_from: None,
             stage: None,
             post_sets: Vec::new(),
+            packages: Default::default(),
         }
     }
 }
@@ -667,6 +671,13 @@ pub(crate) fn start(options: &PlaytestOptions) -> anyhow::Result<PlayerApp> {
         let (w, h) = target_size(options);
         app.use_offscreen(super::offscreen::lend(w, h).context("--render")?);
     }
+    options.packages.put_in(&mut app.core.resources);
+    // A simulated headset (ADR 0148), as the run or the scene asks for
+    // one; a real one opens a GPU of its own, which an offscreen run has no use for
+    if app.open_headset().context("the headset")?.is_some() {
+        anyhow::bail!("a playtest plays in a simulated headset alone: --vr sim");
+    }
+    app.start_headset().context("the headset")?;
     if let Err(e) = app.enter_scene(SceneEntry::Start) {
         finish(app);
         return Err(e).context("the scene did not start");
@@ -804,6 +815,8 @@ fn finish(app: PlayerApp) {
         app.finish_frame_grabs();
         app
     };
+    let mut app = app;
+    app.finish_headset();
     let gpu = app.offscreen();
     drop(app);
     if let Some(gpu) = gpu {
@@ -858,6 +871,9 @@ pub fn run(options: &PlaytestOptions) -> PlaytestReport {
         app.tick();
         frames += 1;
         fixed_steps += app.core.fixed_steps as u64;
+        if drawn.is_none() {
+            app.end_headset_frame();
+        }
         if let Some(drawn) = &mut drawn {
             app.render_offscreen();
             drawn.frames += 1;

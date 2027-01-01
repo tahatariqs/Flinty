@@ -1,0 +1,23 @@
+# How a scene is played in a headset (the vr package, ADR 0148). The command
+# line goes over it (`--vr`, `--vr-track`, `--vr-scale`, `--vr-window`,
+# `--vr-foveation`). It is read as the run starts: a scene a game goes on to
+# is played in the headset already on.
+
+[table.vr]
+description = "How the game is played in a headset: which one is asked for, how sharp, what the window and the HUD do. Read as the run starts"
+
+[table.vr.fields]
+mode = { type = "enum", values = ["off", "on", "auto", "sim"], default = "off", description = "off: on the screen, and nothing is looked for. on: in the headset OpenXR has (SteamVR), or the run fails. auto: in it if there is one. sim: in a simulated one, which needs nothing" }
+track = { type = "string", default = "", description = "The simulated headset's moves: a track file, from this scene's folder" }
+scale = { type = "any", default = 1.0, description = "How many of the headset's pixels are drawn on each side, 0.25 to 2, or auto: as many as hold its refresh rate" }
+foveation = { type = "enum", values = ["off", "low", "medium", "high"], default = "off", description = "Draw each eye's edge with fewer pixels than its middle" }
+window = { type = "enum", values = ["eye", "camera", "off"], default = "eye", description = "What the window shows: the left eye's picture (next to free), the scene drawn again from a steadier, wider camera at the head, or nothing" }
+refresh = { type = "f32", default = 0.0, min = 0.0, description = "The refresh rate asked for in hertz, where the headset has several; 0 leaves the player's own choice" }
+near = { type = "f32", default = 0.05, min = 0.01, max = 1.0, description = "Nothing nearer the eyes than this is drawn, in metres" }
+follow = { type = "enum", values = ["yaw", "full"], default = "yaw", description = "In a scene with no vr_rig the head moves about the scene's camera: yaw keeps the floor level, full tilts and rolls with it (a cockpit)" }
+recenter_hold = { type = "f32", default = 1.0, min = 0.0, description = "The menu button, or both sticks pressed in, held this many seconds lay the play space about the player again; 0 never" }
+gamepad = { type = "bool", default = true, description = "The two controllers are also a gamepad to the game's input bindings, so a game made for a pad plays" }
+hud = { type = "bool", default = true, description = "Show the game's HUD and menus, on a panel before the player" }
+hud_distance = { type = "f32", default = 2.0, min = 0.3, description = "How far the panel is, in metres" }
+hud_width = { type = "f32", default = 2.0, min = 0.1, description = "How wide it is, in metres" }
+hud_drop = { type = "f32", default = 0.1, description = "How far its middle is below the eyes, in metres" }

@@ -423,19 +423,25 @@ pub(crate) fn stock_command() -> clap::Command {
     with_play_flags(added.parser(Cli::command))
 }
 
-/// `flint play` with the run's packages' own player flags (living's
+/// `flint play` and `flint playtest` with the run's packages' own player flags (living's
 /// `--compare` and `--split`, `Registry::player_args`, #1585), as
 /// `flint-player` has them: the player's registry adds them, so neither
 /// launcher names a package's flag.
 fn with_play_flags(command: clap::Command) -> clap::Command {
-    command.mut_subcommand("play", flint_player::packages::player_flags)
+    command
+        .mut_subcommand("play", flint_player::packages::player_flags)
+        .mut_subcommand("playtest", flint_player::packages::player_flags)
 }
 
-/// `cli` with `flint play`'s package flags read back from `matches`.
+/// `cli` with those commands' package flags read back from `matches`.
 fn play_flags(mut cli: Cli, matches: &clap::ArgMatches) -> Result<Cli, clap::Error> {
-    if let (Commands::Play(play), Some(m)) = (&mut cli.command, matches.subcommand_matches("play"))
-    {
-        play.player.packages = flint_player::packages::read_player_flags(m)?;
+    let (command, packages) = match &mut cli.command {
+        Commands::Play(play) => ("play", &mut play.player.packages),
+        Commands::Playtest(playtest) => ("playtest", &mut playtest.packages),
+        _ => return Ok(cli),
+    };
+    if let Some(m) = matches.subcommand_matches(command) {
+        *packages = flint_player::packages::read_player_flags(m)?;
     }
     Ok(cli)
 }

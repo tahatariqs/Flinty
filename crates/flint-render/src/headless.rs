@@ -53,11 +53,27 @@ impl HeadlessContext {
             .await
             .map_err(|e| RenderError::DeviceCreation(e.to_string()))?;
 
+        Ok(Self::on(device, queue, &adapter, width, height))
+    }
+
+    /// A context drawing with a GPU already open
+    /// ([`GpuParts`](crate::GpuParts)).
+    pub fn with_parts(parts: crate::GpuParts, width: u32, height: u32) -> Self {
+        Self::on(parts.device, parts.queue, &parts.adapter, width, height)
+    }
+
+    fn on(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter: &wgpu::Adapter,
+        width: u32,
+        height: u32,
+    ) -> Self {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let (color_texture, color_view, depth_texture, depth_view) =
             Self::targets(&device, format, width, height);
 
-        Ok(Self {
+        Self {
             device,
             queue,
             format,
@@ -68,7 +84,7 @@ impl HeadlessContext {
             depth_texture,
             depth_view,
             adapter_info: adapter.get_info(),
-        })
+        }
     }
 
     /// Give the context targets of a new size, on the same device (#329:

@@ -1,0 +1,34 @@
+# The player in a headset, with a body (the vr package, ADR 0148). The
+# entity's `transform.position` is where their feet are: it starts them
+# there, facing its yaw, and the package writes it back each fixed step, so a
+# script reads it for the player's place and writes it to put them elsewhere
+# (`vr_put` does the same and turns them too). One a scene.
+#
+# The body is a capsule as tall as the head is high, swept through the
+# world's colliders each step as the walker's is; it needs no collider. A
+# kinematic `rigidbody` and a `collider` on the entity follow the player, for
+# a trigger or a thrown thing to meet.
+#
+# With no headset in the run it does nothing and stands where it is.
+
+[component.vr_rig]
+description = "The player in a headset, with a body: walks, turns, teleports, climbs and falls (the vr package). Its transform is where their feet are"
+
+[component.vr_rig.fields]
+enabled = { type = "bool", default = true, description = "false holds the player where they are (a cutscene, a seat a script moves): the head and the hands still move" }
+move = { type = "enum", values = ["smooth", "teleport", "both", "none"], default = "both", description = "What the sticks move the player by: smooth, the move hand's stick walks; teleport, a stick held forward throws an arc and letting go lands there; both, the move hand walks and the other teleports" }
+direction = { type = "enum", values = ["head", "hand"], default = "head", description = "Which way forward on the walking stick is: where the head looks, or where that hand points" }
+move_hand = { type = "enum", values = ["left", "right"], default = "left", description = "The hand whose stick walks; the other's turns" }
+speed = { type = "f32", default = 2.0, min = 0.0, description = "Walking speed with the stick all the way out, in metres a second" }
+turn = { type = "enum", values = ["snap", "smooth", "none"], default = "snap", description = "How the turning stick turns the player: by snap_degrees at once (the easier on the stomach), or smoothly at turn_speed" }
+snap_degrees = { type = "f32", default = 30.0, min = 1.0, max = 180.0, description = "One snap turn, in degrees" }
+turn_speed = { type = "f32", default = 120.0, min = 0.0, description = "A smooth turn with the stick all the way out, in degrees a second" }
+radius = { type = "f32", default = 0.2, min = 0.05, max = 1.0, description = "The body's radius in metres: how near a wall the head comes" }
+step_height = { type = "f32", default = 0.35, min = 0.0, max = 1.0, description = "The highest step walked up, in metres" }
+max_slope = { type = "f32", default = 45.0, min = 1.0, max = 89.0, description = "The steepest ground walked up, and teleported to, in degrees" }
+gravity_scale = { type = "f32", default = 1.0, description = "How much of the world's gravity the player falls by; 0 floats" }
+teleport_range = { type = "f32", default = 8.0, min = 0.5, max = 50.0, description = "How far a teleport thrown half up goes on level ground, in metres" }
+grabs = { type = "enum", values = ["dynamic", "marked", "none"], default = "dynamic", description = "What the hands pick up: every dynamic body, those with a vr_grab alone, or nothing" }
+climbs = { type = "enum", values = ["marked", "static", "none"], default = "marked", description = "What the hands climb: colliders with a vr_climb, everything that doesn't move, or nothing" }
+grab_button = { type = "enum", values = ["squeeze", "trigger"], default = "squeeze", description = "What closes a hand (a Vive wand's grip button is its squeeze)" }
+climb_launch = { type = "f32", default = 1.0, min = 0.0, max = 5.0, description = "How much of the speed the player pulled themself at they keep as they let go of a wall: 0 drops them, over 1 throws them further" }
