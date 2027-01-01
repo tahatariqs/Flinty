@@ -208,13 +208,13 @@ impl StageCtx<'_> {
 
 /// What a subsystem may touch inside a fixed physics step (ADR 0137 section
 /// 3a, #1551): [`Subsystem::fixed_update`](crate::Subsystem::fixed_update),
-/// after the character controller and the physics sync-in, before Rapier's
-/// step. What it applies to a body here, that step integrates.
+/// after the character controller and the physics sync-in, before the
+/// simulation's step. What it applies to a body here, that step integrates.
 ///
 /// Physics itself is the run's resource, not a field (ADR 0138 decision 1,
 /// #1616): `flint_physics::of_mut(ctx.resources)` lends bodies by entity
-/// (`PhysicsSystem::body_of`) and Rapier's sets, with Rapier as
-/// `flint_physics::rapier`, so this crate names no physics.
+/// (`PhysicsSystem::body_of`) and its sets, with their types in
+/// `flint_physics::engine`, so this crate names no physics.
 ///
 /// A step is not a frame: it lends no scripts, renderer, camera or sound. A
 /// package hands its step's results to scripts and the screen at the
@@ -228,7 +228,7 @@ pub struct FixedCtx<'a> {
     pub step: (u32, u32),
     /// Held actions, as the character controller reads them.
     pub input: &'a InputState,
-    /// Events a step raises; its contacts go here after Rapier's step.
+    /// Events a step raises; its contacts go here after the simulation's step.
     pub events: &'a mut EventBus,
     /// Which systems the game state lets run. A step runs only while it
     /// lets physics run; a subsystem with its own policy name asks

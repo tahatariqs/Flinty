@@ -9,9 +9,9 @@
 //! metres a second and radians a second (the script module converts a
 //! spin from degrees).
 
+use crate::engine::prelude::*;
 use crate::world::PhysicsWorld;
 use flint_core::EntityId;
-use rapier3d::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 /// One push, in world space and SI units.
@@ -46,7 +46,7 @@ impl Pushes {
 
     /// Everything asked, onto the bodies, waking each. An entity with no
     /// body (no `rigidbody`, or despawned since) is warned once and
-    /// skipped; a fixed body takes nothing, as Rapier's does.
+    /// skipped; a fixed body takes nothing, however it is pushed.
     pub(crate) fn apply(
         &mut self,
         bodies: &HashMap<EntityId, RigidBodyHandle>,

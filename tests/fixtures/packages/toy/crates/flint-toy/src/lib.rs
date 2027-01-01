@@ -7,7 +7,7 @@
 //!
 //! It is shaped like the `vehicle` package that starts after the gate (ADR
 //! 0136 decision 7): a component on an entity with a rigid body, and a force
-//! applied inside each fixed physics step, before Rapier integrates it.
+//! applied inside each fixed physics step, before the simulation integrates it.
 //!
 //! - [`player`]: the `toy` package's player part, [`player::PACKAGE`]. A
 //!   scene with any `toy_spring` gets a subsystem that pulls each such body

@@ -1467,7 +1467,7 @@ fn moon_drop_run(name: &str, table: &str, manifest: &str) -> Value {
 
 /// The issue's done-when, through the player: a scene with
 /// `[physics] gravity = [0, -1.62, 0]` drops a body 1.62/2 m in its first
-/// second (0.8235 by Rapier's semi-implicit steps, within a step of the
+/// second (0.8134 by physics' quarter steps, within a step of the
 /// read's time); the project's `[project.physics] gravity` is the fall
 /// where the scene says none, and the scene's wins over it; and a script's
 /// `set_gravity` holds from the next step.
@@ -1487,11 +1487,11 @@ fn a_scene_on_the_moon_drops_a_body_0_81_m_in_its_first_second() {
         let read = log["g"].as_f64().unwrap();
         eprintln!("{name}: fell {fell:.4} m by t = {t:.4} s under {read}");
         assert!((read - g).abs() < 1e-5, "{name}: get_gravity {read}");
-        // n steps of 1/60 fall g dt² n(n+1)/2; on_update reads after the
-        // last frame's steps, about t * 60 of them
+        // n steps of 1/60, each four of h = 1/240, fall g h² 4n(4n+1)/2;
+        // on_update reads after the last frame's steps, about t * 60 of them
         let fits = [59.0, 60.0, 61.0]
             .iter()
-            .any(|n: &f64| (fell + g * n * (n + 1.0) / 7200.0).abs() < 2e-3);
+            .any(|n: &f64| (fell + g * n * (4.0 * n + 1.0) / 28_800.0).abs() < 2e-3);
         assert!(fits, "{name}: fell {fell} m by {t} s under {g}");
         if name == "moon_scene" {
             assert!((fell - 0.81).abs() < 0.03, "about 1.62/2: {fell}");
@@ -1513,8 +1513,9 @@ fn a_ball_launched_by_set_velocity_lands_where_ballistics_says_at_30_and_144_fps
     const G: f64 = 9.81;
     let (vx, vy) = (2.0, 6.0);
     let ballistic = vx * 2.0 * vy / G;
-    // Rapier's semi-implicit step is the parabola launched at vy - g dt / 2,
-    // which comes down one step (1/60 s) early: vx / 60 short, 3.3 cm here
+    // A step's four semi-implicit quarters are the parabola launched at
+    // vy - g dt / 8, which comes down a quarter of a step early: vx / 240
+    // short, and it is read at a step's end
     let mut ranges = Vec::new();
     for (name, step) in [("throw_30", "0.0333333"), ("throw_144", "0.00694444")] {
         let d = thrown_ball_run(name, step);

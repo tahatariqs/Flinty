@@ -1,6 +1,8 @@
-//! Physics world wrapping Rapier 3D
+//! Flint's bodies, colliders and joints, and the Box3D world that moves them
 
-use rapier3d::prelude::*;
+use crate::engine::joint::{BodyJoint, Joint, JointHandle, JointSet};
+use crate::engine::prelude::*;
+use crate::engine::solver::{CollisionEvent, Solver};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Where every [`PhysicsWorld::static_generation`] comes from: one counter
@@ -17,28 +19,14 @@ fn next_static_generation() -> u64 {
 /// grid further behind than that bakes everything again (#1775).
 pub(crate) const STATIC_LOG: usize = 64;
 
-/// Wraps Rapier's physics pipeline and body/collider sets
+/// The bodies, colliders and joints as they are between steps, and the
+/// solver that carries them into Box3D and steps them (ADR 0147).
 pub struct PhysicsWorld {
     pub(crate) rigid_body_set: RigidBodySet,
     pub(crate) collider_set: ColliderSet,
+    pub(crate) joint_set: JointSet,
     pub(crate) gravity: Vector<Real>,
-    pub(crate) integration_parameters: IntegrationParameters,
-    pub(crate) physics_pipeline: PhysicsPipeline,
-    pub(crate) island_manager: IslandManager,
-    /// Rapier's broad phase, holding back pairs that can't touch (#1839)
-    pub(crate) broad_phase: crate::broad::HoldingBroadPhase,
-    pub(crate) narrow_phase: NarrowPhase,
-    pub(crate) impulse_joint_set: ImpulseJointSet,
-    pub(crate) multibody_joint_set: MultibodyJointSet,
-    pub(crate) ccd_solver: CCDSolver,
-    pub(crate) query_pipeline: QueryPipeline,
-    /// Colliders added or reshaped since `query_pipeline` last caught up,
-    /// by a step or [`catch_up_queries`](Self::catch_up_queries) (#2269)
-    queries_behind: Vec<ColliderHandle>,
-    /// Colliders removed since then: a catch-up must take them out of the
-    /// tree before it refits, which reads every collider of a leaf it
-    /// touches
-    queries_gone: Vec<ColliderHandle>,
+    pub(crate) solver: Solver,
     /// Changes whenever a collider on a fixed body comes, goes or turns
     /// sensor: what a navigation grid is baked from (#969)
     pub(crate) static_generation: u64,
@@ -48,12 +36,8 @@ pub struct PhysicsWorld {
     /// The generation `static_changes` is complete from: every change
     /// since it is in the log
     static_log_from: u64,
-
-    /// Collision events from the last step
-    collision_recv: crossbeam::channel::Receiver<CollisionEvent>,
-    /// The step's event handler: those events, and the solve's reading of
-    /// the contacts that began a step before (#1772)
-    pub(crate) event_handler: crate::contact::Collector,
+    /// What the last step's contacts and triggers began and ended
+    collisions: Vec<CollisionEvent>,
 }
 
 impl PhysicsWorld {
@@ -61,106 +45,54 @@ impl PhysicsWorld {
     /// ([`EARTH`](crate::gravity::EARTH); a scene's entry sets its own, #1774)
     pub fn new() -> Self {
         let [gx, gy, gz] = crate::gravity::EARTH;
-        let (collision_send, collision_recv) = crossbeam::channel::unbounded();
-        let event_handler = crate::contact::Collector::new(collision_send);
-
+        let gravity = vector![gx, gy, gz];
         let static_generation = next_static_generation();
         Self {
-            rigid_body_set: RigidBodySet::new(),
-            collider_set: ColliderSet::new(),
-            gravity: vector![gx, gy, gz],
-            integration_parameters: {
-                // One solver substep with four internal iterations. Rapier's
-                // default TGS profile substeps dynamic bodies but solves each
-                // substep against a kinematic body's start-of-step pose, so a
-                // joint child trails a script-driven parent by (n-1)/n of the
-                // parent's per-step travel. Flint drives vehicles and rigs
-                // kinematically and hangs sprung parts on them, which must
-                // keep up exactly; stacking piles of loose bodies matters less.
-                let mut p = IntegrationParameters::default();
-                p.num_solver_iterations = std::num::NonZeroUsize::new(1).unwrap();
-                p.num_internal_pgs_iterations = 4;
-                p
-            },
-            physics_pipeline: PhysicsPipeline::new(),
-            island_manager: IslandManager::new(),
-            broad_phase: crate::broad::HoldingBroadPhase::default(),
-            narrow_phase: NarrowPhase::new(),
-            impulse_joint_set: ImpulseJointSet::new(),
-            multibody_joint_set: MultibodyJointSet::new(),
-            ccd_solver: CCDSolver::new(),
-            query_pipeline: QueryPipeline::new(),
-            queries_behind: Vec::new(),
-            queries_gone: Vec::new(),
+            rigid_body_set: RigidBodySet::default(),
+            collider_set: ColliderSet::default(),
+            joint_set: JointSet::default(),
+            gravity,
+            solver: Solver::new(&gravity),
             static_generation,
             static_changes: std::collections::VecDeque::new(),
             static_log_from: static_generation,
-            collision_recv,
-            event_handler,
+            collisions: Vec::new(),
         }
     }
 
     /// Step the physics simulation by dt seconds
     pub fn step(&mut self, dt: f32) {
-        self.integration_parameters.dt = dt;
-
-        self.physics_pipeline.step(
+        self.collisions = self.solver.step(
+            dt,
             &self.gravity,
-            &self.integration_parameters,
-            &mut self.island_manager,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
             &mut self.rigid_body_set,
             &mut self.collider_set,
-            &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set,
-            &mut self.ccd_solver,
-            Some(&mut self.query_pipeline),
-            &(),
-            &self.event_handler,
+            &mut self.joint_set,
         );
-        // Rapier's step brought the pipeline up to every change since the
-        // last one (the collider set keeps its own list)
-        self.queries_behind.clear();
-        self.queries_gone.clear();
     }
 
-    /// Bring Rapier's query pipeline up to the colliders added, reshaped
-    /// and removed since the last step (#2269), so a ray cast before the
-    /// next step meets a collider made between steps: a streamed tile's
+    /// Bring the queries up to the colliders added, moved, reshaped and
+    /// removed since the last step (#2269), so a ray cast before the next
+    /// step meets a collider made between steps: a streamed tile's
     /// heightfield, a chunk's bodies, the scene's own before its first
-    /// step. Rapier updates the pipeline only inside a step. With nothing
-    /// changed it is two length checks. Returns whether it did anything.
+    /// step. Otherwise only a step brings them up. With nothing changed it
+    /// is a few length checks. Returns whether it did anything.
     pub fn catch_up_queries(&mut self) -> bool {
-        if self.queries_behind.is_empty() && self.queries_gone.is_empty() {
-            return false;
-        }
-        // What the step's own update does: removals first, then each
-        // collider still in the set marked, then one refit and rebalance
-        self.query_pipeline.update_incremental(
-            &self.collider_set,
-            &self.queries_behind,
-            &self.queries_gone,
-            true,
-        );
-        self.queries_behind.clear();
-        self.queries_gone.clear();
-        true
+        self.solver.flush(
+            &mut self.rigid_body_set,
+            &mut self.collider_set,
+            &mut self.joint_set,
+        )
     }
 
-    /// A collider's shape or place on its body changed outside a step:
-    /// the next [`catch_up_queries`](Self::catch_up_queries) refits it.
-    pub(crate) fn queries_reshaped(&mut self, handle: ColliderHandle) {
-        self.queries_behind.push(handle);
+    /// Drain the last step's collision events
+    pub(crate) fn drain_collision_events(&mut self) -> Vec<CollisionEvent> {
+        std::mem::take(&mut self.collisions)
     }
 
-    /// Drain collision events from the last step
-    pub fn drain_collision_events(&self) -> Vec<CollisionEvent> {
-        let mut events = Vec::new();
-        while let Ok(event) = self.collision_recv.try_recv() {
-            events.push(event);
-        }
-        events
+    /// Rays and shape casts against the colliders
+    pub(crate) fn queries(&self) -> Queries<'_> {
+        self.solver.queries()
     }
 
     /// Insert a rigid body and return its handle
@@ -178,7 +110,6 @@ impl PhysicsWorld {
         let handle =
             self.collider_set
                 .insert_with_parent(collider, parent, &mut self.rigid_body_set);
-        self.queries_behind.push(handle);
         if fixed {
             // Placed on its body by the insert
             let region = self.collider_set[handle].compute_aabb();
@@ -258,17 +189,8 @@ impl PhysicsWorld {
                 self.touch_static(region);
             }
         }
-        if let Some(body) = self.rigid_body_set.get(handle) {
-            self.queries_gone.extend_from_slice(body.colliders());
-        }
-        self.rigid_body_set.remove(
-            handle,
-            &mut self.island_manager,
-            &mut self.collider_set,
-            &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set,
-            true,
-        );
+        self.rigid_body_set
+            .remove(handle, &mut self.collider_set, &mut self.joint_set);
     }
 
     /// Remove a standalone collider
@@ -277,43 +199,32 @@ impl PhysicsWorld {
             let region = self.collider_set[handle].compute_aabb();
             self.touch_static(region);
         }
-        if self.collider_set.contains(handle) {
-            self.queries_gone.push(handle);
-        }
-        self.collider_set.remove(
-            handle,
-            &mut self.island_manager,
-            &mut self.rigid_body_set,
-            true,
-        );
+        self.collider_set.remove(handle, &mut self.rigid_body_set);
     }
 
-    /// Insert an impulse joint between two bodies (`body1` = parent, `body2` = child)
-    pub fn insert_impulse_joint(
+    /// Insert a joint between two bodies (`body1` = parent, `body2` = child)
+    pub(crate) fn insert_joint(
         &mut self,
         body1: RigidBodyHandle,
         body2: RigidBodyHandle,
-        data: impl Into<GenericJoint>,
-    ) -> ImpulseJointHandle {
-        self.impulse_joint_set.insert(body1, body2, data, true)
+        data: Joint,
+    ) -> JointHandle {
+        self.joint_set.insert(body1, body2, data)
     }
 
-    /// Remove an impulse joint, waking its bodies
-    pub fn remove_impulse_joint(&mut self, handle: ImpulseJointHandle) {
-        self.impulse_joint_set.remove(handle, true);
+    /// Remove a joint, waking its bodies
+    pub(crate) fn remove_joint(&mut self, handle: JointHandle) {
+        self.joint_set.remove(handle, &mut self.rigid_body_set);
     }
 
-    /// Mutable access to an impulse joint (motor targets, limits)
-    pub fn get_impulse_joint_mut(
-        &mut self,
-        handle: ImpulseJointHandle,
-    ) -> Option<&mut ImpulseJoint> {
-        self.impulse_joint_set.get_mut(handle)
+    /// Mutable access to a joint (motor targets, limits)
+    pub(crate) fn get_joint_mut(&mut self, handle: JointHandle) -> Option<&mut BodyJoint> {
+        self.joint_set.get_mut(handle)
     }
 
-    /// Number of live impulse joints
-    pub fn impulse_joint_count(&self) -> usize {
-        self.impulse_joint_set.len()
+    /// Number of live joints
+    pub fn joint_count(&self) -> usize {
+        self.joint_set.len()
     }
 
     /// Get a rigid body by handle
@@ -341,27 +252,16 @@ impl PhysicsWorld {
             vector![direction[0], direction[1], direction[2]],
         );
 
-        let predicate = |handle: ColliderHandle, _collider: &rapier3d::prelude::Collider| -> bool {
-            if let Some(exclude) = exclude_collider {
-                handle != exclude
-            } else {
-                true
-            }
-        };
-        let mut filter = QueryFilter::default().predicate(&predicate);
+        let mut filter = QueryFilter::new();
+        if let Some(collider) = exclude_collider {
+            filter = filter.exclude_collider(collider);
+        }
         if let Some(groups) = groups {
             filter = filter.groups(groups);
         }
 
-        self.query_pipeline
-            .cast_ray_and_get_normal(
-                &self.rigid_body_set,
-                &self.collider_set,
-                &ray,
-                max_distance,
-                true,
-                filter,
-            )
+        self.queries()
+            .cast_ray_and_get_normal(&self.collider_set, &ray, max_distance, true, filter)
             .map(|(collider_handle, intersection)| {
                 let point = ray.point_at(intersection.time_of_impact);
                 RaycastHit {

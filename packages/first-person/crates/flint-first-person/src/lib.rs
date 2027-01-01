@@ -1,5 +1,5 @@
 //! The first-person package (ADR 0138 decision 4, #1618): a walker on
-//! Rapier's kinematic character controller, and the eye it looks through.
+//! physics' kinematic character controller, and the eye it looks through.
 //!
 //! It was `flint_physics::character` until #1618. A game picks its
 //! controller now, so this is one package among the controllers and
@@ -28,10 +28,10 @@ pub mod components {
     pub const CHARACTER_CONTROLLER: &str = "character_controller";
 }
 use flint_ecs::FlintWorld;
-use flint_physics::rapier::control::{
+use flint_physics::engine::control::{
     CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
 };
-use flint_physics::rapier::prelude::*;
+use flint_physics::engine::prelude::*;
 use flint_physics::PhysicsSystem;
 use flint_runtime::{Eye, InputState, PlayerView};
 
@@ -123,9 +123,9 @@ impl Settings {
     }
 }
 
-/// First-person character controller wrapping Rapier's KinematicCharacterController
+/// First-person character controller wrapping physics' [`KinematicCharacterController`]
 pub struct CharacterController {
-    /// The Rapier character controller
+    /// What sweeps its capsule
     controller: KinematicCharacterController,
     /// Track which entity is the player character
     player_entity: Option<EntityId>,
@@ -465,7 +465,7 @@ impl CharacterController {
             horizontal.z * dt as f32
         ];
 
-        // Use Rapier's character controller to compute corrected movement.
+        // Use physics' character controller to compute corrected movement.
         // It meets what its collider meets: `collider.layer` and `mask`
         // (#729), so a player whose mask leaves out `pickup` walks through
         // pickups.
@@ -499,7 +499,7 @@ impl CharacterController {
         push::push_bodies(
             physics,
             &self.collisions,
-            shape.as_ref(),
+            &shape,
             &after,
             desired / dt as f32,
             settings.push_force,

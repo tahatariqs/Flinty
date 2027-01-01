@@ -1,4 +1,4 @@
-//! Synchronization between FlintWorld (TOML components) and Rapier physics
+//! Synchronization between FlintWorld (TOML components) and the physics world
 //!
 //! Body frames are **world** rigid poses (ADR 0069): a rigidbody on a parented
 //! entity is placed from `get_world_matrix`, and a dynamic body's simulated
@@ -12,6 +12,9 @@
 //! approximated (with a warning, once) for the rest.
 
 use crate::components;
+use crate::engine::joint::{self, Joint, JointHandle, JointKind, Motor};
+use crate::engine::prelude::nalgebra as na;
+use crate::engine::prelude::*;
 use crate::layers::{CollisionLayers, LayerMask};
 use crate::world::PhysicsWorld;
 use crate::ColliderMesh;
@@ -24,8 +27,6 @@ use flint_core::{
     rigid_inverse_apply, EntityId, Transform, Vec3,
 };
 use flint_ecs::{ComponentView, FlintWorld, WriteMark};
-use rapier3d::na;
-use rapier3d::prelude::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -48,15 +49,15 @@ pub const COLLIDER_SHAPES: &[&str] = &[
 ];
 
 /// What `collider.friction_combine` and `restitution_combine` may be (#1763):
-/// how a contact makes one coefficient from its two colliders'. Rapier
-/// takes the higher-priority rule of the two, in this order (`average`
+/// how a contact makes one coefficient from its two colliders'. The
+/// higher-priority rule of the two is taken, in this order (`average`
 /// lowest, `max` highest), so a ball saying `max` bounces on its own
 /// restitution whatever the floor says, and two that say nothing are
 /// averaged, as before.
 pub const COMBINE_RULES: &[&str] = &["average", "min", "multiply", "max"];
 
-/// The Rapier body type a [`BODY_TYPES`] name makes (static for any other).
-fn rapier_body_type(name: &str) -> RigidBodyType {
+/// The body type a [`BODY_TYPES`] name makes (static for any other).
+fn body_type_of(name: &str) -> RigidBodyType {
     match name {
         "dynamic" => RigidBodyType::Dynamic,
         "kinematic" | "kinematic_position" => RigidBodyType::KinematicPositionBased,
@@ -114,15 +115,30 @@ pub(crate) struct BodySeen {
     stamp: Option<u64>,
     /// [`BODY_FIELDS`] as written when last applied
     fields: [Option<toml::Value>; BODY_FIELDS.len()],
-    /// The transform's pose when last looked at, or as `sync_from_rapier`
+    /// The transform's pose when last looked at, or as `sync_from_physics`
     /// last wrote it (#1650): one that differs at a look was written by
     /// something else, a script's `set_position`, and moves a dynamic body
     pose: Option<Pose>,
+    /// What `sync_from_physics` last wrote
+    written: Option<Written>,
+}
+
+/// A body as `sync_from_physics` last wrote it. While the entity holds the
+/// stamp of that write, what it read of the entity holds too.
+#[derive(Clone, Copy, Debug)]
+struct Written {
+    stamp: u64,
+    /// Where the body was: still there, it has nothing to write
+    at: Isometry<f32>,
+    /// How far a sprite's anchor lifts the body over its entity
+    lift: f32,
+    /// `mode_2d`
+    flat: bool,
 }
 
 /// A transform's local pose as physics compares it (#1650): its position
 /// and the rotation it renders with ([`Transform::effective_quat`]), to
-/// the bit, so the pose `sync_from_rapier` writes reads back equal.
+/// the bit, so the pose `sync_from_physics` writes reads back equal.
 type Pose = ([f32; 3], [f32; 4]);
 
 /// An entity's [`Pose`], `None` with no transform.
@@ -134,12 +150,12 @@ fn pose_of(world: &FlintWorld, id: EntityId) -> Option<Pose> {
 }
 
 /// A combine rule from its name in [`COMBINE_RULES`].
-fn combine_rule(name: &str) -> CoefficientCombineRule {
+fn combine_rule(name: &str) -> CombineRule {
     match name {
-        "min" => CoefficientCombineRule::Min,
-        "multiply" => CoefficientCombineRule::Multiply,
-        "max" => CoefficientCombineRule::Max,
-        _ => CoefficientCombineRule::Average,
+        "min" => CombineRule::Min,
+        "multiply" => CombineRule::Multiply,
+        "max" => CombineRule::Max,
+        _ => CombineRule::Average,
     }
 }
 
@@ -152,19 +168,22 @@ fn combine_rule(name: &str) -> CoefficientCombineRule {
 /// find the old hull).
 type MeshShapeKey = (usize, bool, bool, [u32; 9]);
 
-/// How a `mesh` collider's triangles are built (#1767). Duplicate
-/// vertices are merged, so neighbouring triangles find each other, and
-/// triangles with two corners at one point are dropped (a lathed bowl's
-/// pole ring let a ball through). One-sided, the internal edges are fixed:
-/// a contact's normal is held to what the neighbouring faces allow, so a
-/// ball rolling across a triangle edge is not knocked back by it, and a
-/// face meets things only from its front (counter-clockwise, as drawn).
-fn trimesh_flags(double_sided: bool) -> TriMeshFlags {
-    let flags = TriMeshFlags::MERGE_DUPLICATE_VERTICES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES;
+/// A `mesh` collider's triangles as a shape (#1767). Vertices at one point
+/// are merged, so neighbouring triangles find each other, and triangles
+/// with two corners at one point are dropped (a lathed bowl's pole ring let
+/// a ball through). One-sided, a contact's normal is held to what the
+/// neighbouring faces allow, so a ball rolling across a triangle edge is not
+/// knocked back by it, and a face meets things only from its front
+/// (counter-clockwise, as drawn).
+fn surface_shape(
+    points: &[Point<f32>],
+    triangles: &[[u32; 3]],
+    double_sided: bool,
+) -> Option<SharedShape> {
     if double_sided {
-        flags
+        SharedShape::sheet(points, triangles)
     } else {
-        flags | TriMeshFlags::FIX_INTERNAL_EDGES
+        SharedShape::solid_surface(points, triangles)
     }
 }
 
@@ -310,7 +329,7 @@ pub(crate) fn waits_for_runtime_mesh(
 /// What `joint.type` may be (`slider` is prismatic, `ball` spherical).
 pub const JOINT_TYPES: &[&str] = &["hinge", "prismatic", "slider", "spherical", "ball", "fixed"];
 
-/// Bridges Flint's dynamic components with Rapier's rigid body and collider sets
+/// Bridges Flint's dynamic components with the physics world's body and collider sets
 #[derive(Default)]
 pub struct PhysicsSync {
     /// EntityId -> RigidBodyHandle mapping
@@ -357,19 +376,22 @@ pub struct PhysicsSync {
     /// world's writes (#1839): a pass visits only the entities written
     /// since, so a forest standing still costs it nothing
     marks: Marks,
+    /// Bodies with entities under them that `sync_from_physics` posed since
+    /// `marks.colliders`, which doesn't count its writes
+    posed: Vec<EntityId>,
     /// Entities `remove_entity` took out, which may still hold a
-    /// `rigidbody`: the next `sync_to_rapier` looks at them again, as its
+    /// `rigidbody`: the next `sync_to_physics` looks at them again, as its
     /// walk of every body did
     pub(crate) recheck: BTreeSet<EntityId>,
     /// The dynamic bodies and the kinematic ones, by entity: what
-    /// `sync_from_rapier` and `update_kinematic_bodies` walk (#1839), so
+    /// `sync_from_physics` and `update_kinematic_bodies` walk (#1839), so
     /// static bodies cost them nothing. Kept wherever physics makes a body
     /// or sets its type (`file_body`)
     pub(crate) dynamic_bodies: HashSet<EntityId>,
     pub(crate) kinematic_bodies: HashSet<EntityId>,
     /// Jointed entity -> its impulse joint (the entity is always `body2`)
-    pub(crate) joint_map: HashMap<EntityId, ImpulseJointHandle>,
-    /// Last motor/limit parameters pushed into Rapier, per jointed entity
+    pub(crate) joint_map: HashMap<EntityId, JointHandle>,
+    /// Last motor/limit parameters put on its joint, per jointed entity
     pub(crate) joint_cache: HashMap<EntityId, JointParams>,
     /// Entities already warned about (non-unit scale, unresolved joint parent)
     warned: HashSet<EntityId>,
@@ -380,9 +402,6 @@ pub struct PhysicsSync {
     /// script that adds the two a step apart is not told off in between.
     lone_colliders: HashSet<EntityId>,
     lone_reported: HashSet<EntityId>,
-    /// Start-of-step pose of every kinematic body, recorded when its next
-    /// pose is set; gives the parent's exact step velocity for the projection
-    kin_start: HashMap<RigidBodyHandle, Isometry<f32>>,
     /// Pose of every kinematic body at the first fixed step of the current
     /// frame; the scripted target is reached by interpolating from here across
     /// the frame's steps (see `update_kinematic_bodies`)
@@ -408,6 +427,17 @@ struct Marks {
     bodies: WriteMark,
     colliders: WriteMark,
     gone: WriteMark,
+}
+
+impl Marks {
+    fn all(&mut self) -> [&mut WriteMark; 4] {
+        [
+            &mut self.new_bodies,
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.gone,
+        ]
+    }
 }
 
 /// The entities written since `mark`, each once and in id order, with
@@ -489,6 +519,7 @@ impl PhysicsSync {
         self.trimesh_pending.clear();
         self.synced_entities.clear();
         self.marks = Marks::default();
+        self.posed.clear();
         self.recheck.clear();
         self.dynamic_bodies.clear();
         self.kinematic_bodies.clear();
@@ -498,15 +529,14 @@ impl PhysicsSync {
         self.nan_warned.clear();
         self.lone_colliders.clear();
         self.lone_reported.clear();
-        self.kin_start.clear();
         self.kin_frame_start.clear();
         self.driven.clear();
         self.draw_themselves.clear();
         self.carried.clear();
     }
 
-    /// Push Flint entities with rigidbody/collider components into Rapier
-    pub fn sync_to_rapier(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
+    /// Push Flint entities with rigidbody/collider components into the physics world
+    pub fn sync_to_physics(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
         // Entities with a rigidbody and no body yet: a body comes with a
         // write (the component's), so only the entities written since the
         // last pass are looked at, in id order as the walk of all of them
@@ -548,7 +578,7 @@ impl PhysicsSync {
             // body is static, the default: it used to be static in silence.
             let body_type = rb.choice("body_type", BODY_TYPES, "static");
 
-            let builder = RigidBodyBuilder::new(rapier_body_type(body_type));
+            let builder = RigidBodyBuilder::new(body_type_of(body_type));
 
             let mass = body_mass(world, entity_id, &rb);
             let linear_damping = rb.f32("linear_damping", 0.0);
@@ -557,9 +587,9 @@ impl PhysicsSync {
             let mode_2d = rb.bool("mode_2d", false);
             // Continuous collision detection (#1765): a body moving further
             // than a thin collider's thickness in one step goes through it
-            // unless `ccd` sweeps its path (Rapier's shape casts and
-            // substeps) or `soft_ccd` looks that far ahead with predictive
-            // contacts, the cheaper of the two.
+            // unless its path is swept. Box3D sweeps every moving body
+            // against what is fixed; `ccd` and `soft_ccd` both sweep this
+            // one against what moves too.
             let ccd = rb.bool("ccd", false);
             let soft_ccd = rb.f32("soft_ccd", 0.0).max(0.0);
 
@@ -599,6 +629,7 @@ impl PhysicsSync {
                     stamp: world.write_stamp(entity_id),
                     fields: raw_fields(&rb, &BODY_FIELDS),
                     pose: pose_of(world, entity_id),
+                    written: None,
                 },
             );
 
@@ -693,12 +724,7 @@ impl PhysicsSync {
             .restitution(restitution)
             .friction_combine_rule(combine_rule(friction_combine))
             .restitution_combine_rule(combine_rule(restitution_combine))
-            .collision_groups(self.groups_of(col))
-            // Force events let the solver hand a starting contact's
-            // impulses over before the step's last collision pass (#1772,
-            // `contact.rs`)
-            .active_events(ActiveEvents::COLLISION_EVENTS | ActiveEvents::CONTACT_FORCE_EVENTS)
-            .contact_force_event_threshold(0.0);
+            .collision_groups(self.groups_of(col));
 
         if let Some(local) = local {
             builder = builder.position(local);
@@ -747,8 +773,8 @@ impl PhysicsSync {
         let ours = physics
             .rigid_body_set
             .get(body_handle)
-            .and_then(|b| b.mass_properties().additional_local_mprops.as_deref())
-            == Some(&RigidBodyAdditionalMassProps::MassProps(props));
+            .and_then(|b| b.additional_mass_properties())
+            == Some(&props);
         if ours {
             self.carry_mass(physics, entity_id, body_handle, col_handle, mass);
         }
@@ -949,7 +975,7 @@ impl PhysicsSync {
     /// entity, its points turned by `collider.rotation`, moved by
     /// `collider.offset` and stretched by the world scale. `None` (and a
     /// warning, once) when there are none or they make no shape. A
-    /// dynamic body's `mesh` is made `convex`: Rapier makes no contacts
+    /// dynamic body's `mesh` is made `convex`: there are no contacts
     /// between two triangle meshes, so it would fall through a mesh floor.
     fn mesh_shape(
         &mut self,
@@ -993,7 +1019,7 @@ impl PhysicsSync {
                     "a dynamic body's `mesh` collider is made `convex`",
                 )
                 .hint(
-                    "two triangle meshes never touch in Rapier, so a dynamic mesh would fall \
+                    "two triangle meshes never touch, so a dynamic mesh would fall \
                      through a mesh floor; say `convex`, or build it from boxes",
                 )
             });
@@ -1030,24 +1056,7 @@ impl PhysicsSync {
                 SharedShape::convex_hull(&points)
             }
         } else {
-            // Triangles with two corners at one point are left out here,
-            // before Parry would (`trimesh_flags`), so a mesh of nothing
-            // else is known to make no shape
-            let n = points.len() as u32;
-            let triangles: Vec<[u32; 3]> = mesh
-                .triangles
-                .iter()
-                .copied()
-                .filter(|t| {
-                    t.iter().all(|i| *i < n) && {
-                        let [a, b, c] = t.map(|i| points[i as usize]);
-                        a != b && b != c && a != c
-                    }
-                })
-                .collect();
-            (!triangles.is_empty()).then(|| {
-                SharedShape::trimesh_with_flags(points, triangles, trimesh_flags(double_sided))
-            })
+            surface_shape(&points, &mesh.triangles, double_sided)
         };
         if shape.is_none() {
             col.report("shape", || {
@@ -1136,13 +1145,13 @@ impl PhysicsSync {
         self.meshes.get(&entity_id)
     }
 
-    /// A `collider` is only ever given to Rapier as part of its entity's
+    /// A `collider` is only ever given to physics as part of its entity's
     /// `rigidbody` (the loop above), so one without a rigidbody collides
     /// with nothing. Say so, once per entity, the second pass it is seen
     /// that way. Terrain and spline meshes register their own trimesh and
     /// are in `synced_entities`, so they are not this.
     ///
-    /// `fresh` is what `sync_to_rapier` read from the world's log: with
+    /// `fresh` is what `sync_to_physics` read from the world's log: with
     /// it, only those entities and the ones seen alone last pass are
     /// looked at (#1839).
     fn report_lone_colliders(&mut self, world: &FlintWorld, fresh: Option<&[EntityId]>) {
@@ -1186,7 +1195,7 @@ impl PhysicsSync {
         }
     }
 
-    /// Rigid world pose of an entity as Rapier sees it: the world matrix's
+    /// Rigid world pose of an entity as physics sees it: the world matrix's
     /// translation and rotation, plus the sprite anchor lift and the 2D z clamp.
     fn body_world_pose(
         &mut self,
@@ -1219,7 +1228,7 @@ impl PhysicsSync {
     }
 
     /// World matrix of `parent` for writing a child body back as a local pose.
-    /// The chain is composed from the nearest ancestor that has a Rapier body,
+    /// The chain is composed from the nearest ancestor that has a body,
     /// using that body's simulated pose rather than its ECS transform: a
     /// kinematic ancestor trails its scripted pose by the accumulator
     /// remainder (see `update_kinematic_bodies`), and the child's simulated
@@ -1270,11 +1279,11 @@ impl PhysicsSync {
         }
     }
 
-    /// Write Rapier poses back to entity transforms (dynamic bodies only).
+    /// Write simulated poses back to entity transforms (dynamic bodies only).
     /// A parented body is written as a local pose against the parent's world matrix.
-    pub fn sync_from_rapier(&mut self, world: &mut FlintWorld, physics: &PhysicsWorld) {
+    pub fn sync_from_physics(&mut self, world: &mut FlintWorld, physics: &PhysicsWorld) {
         // Read everything from the immutable world first, then write.
-        let mut writes: Vec<(EntityId, Vec3, [f32; 4])> = Vec::new();
+        let mut writes: Vec<(EntityId, u64, Written, Vec3, [f32; 4])> = Vec::new();
 
         // The dynamic bodies only: a static one is never written back
         for entity_id in &self.dynamic_bodies {
@@ -1291,88 +1300,122 @@ impl PhysicsSync {
                 continue;
             }
 
-            if world.get_components(*entity_id).is_none() {
+            let Some(stamp) = world.write_stamp(*entity_id) else {
                 continue;
-            }
-
-            let iso = body.position();
-            let t = iso.translation.vector;
-            // Reverse the sprite anchor lift applied when the body was placed
-            let world_pos = Vec3::new(t.x, t.y - sprite_anchor_offset_y(world, *entity_id), t.z);
-            let world_quat = na_to_quat(&iso.rotation);
-
-            let (mut local_pos, local_quat) = match world
-                .get_parent(*entity_id)
-                .and_then(|p| self.parent_world_matrix(world, physics, p))
-            {
-                Some(parent_world) => {
-                    // Rigid inverse, then out of the parent's scale: a
-                    // child of a parent scaled 2 sits at half the distance
-                    let (p, q) = rigid_inverse_apply(&parent_world, world_pos, world_quat);
-                    // (unit scale divides by nothing, so it writes what it did)
-                    let [kx, ky, kz] = unit_snapped(mat4_scale(&parent_world));
-                    let unscale = |v: f32, k: f32| if k > 1e-10 { v / k } else { v };
-                    (
-                        Vec3::new(unscale(p.x, kx), unscale(p.y, ky), unscale(p.z, kz)),
-                        q,
-                    )
-                }
-                None => (world_pos, world_quat),
             };
 
-            if world
-                .view(*entity_id, components::RIGIDBODY)
-                .bool("mode_2d", false)
-            {
+            // At rest where it was last written, and nothing of its entity
+            // written since: the world has it already, and a write would
+            // have everything that keeps what it read look again. (Under a
+            // parent, what moves that moves its local pose.)
+            let iso = body.position();
+            let parent = world.get_parent(*entity_id);
+            let last = self
+                .bodies_seen
+                .get(entity_id)
+                .and_then(|seen| seen.written)
+                .filter(|last| last.stamp == stamp);
+            if parent.is_none() && last.is_some_and(|last| last.at == *iso) {
+                continue;
+            }
+            let (lift, flat) = match last {
+                Some(last) => (last.lift, last.flat),
+                None => (
+                    sprite_anchor_offset_y(world, *entity_id),
+                    world
+                        .view(*entity_id, components::RIGIDBODY)
+                        .bool("mode_2d", false),
+                ),
+            };
+            let t = iso.translation.vector;
+            // Reverse the sprite anchor lift applied when the body was placed
+            let world_pos = Vec3::new(t.x, t.y - lift, t.z);
+            let world_quat = na_to_quat(&iso.rotation);
+
+            let (mut local_pos, local_quat) =
+                match parent.and_then(|p| self.parent_world_matrix(world, physics, p)) {
+                    Some(parent_world) => {
+                        // Rigid inverse, then out of the parent's scale: a
+                        // child of a parent scaled 2 sits at half the distance
+                        let (p, q) = rigid_inverse_apply(&parent_world, world_pos, world_quat);
+                        // (unit scale divides by nothing, so it writes what it did)
+                        let [kx, ky, kz] = unit_snapped(mat4_scale(&parent_world));
+                        let unscale = |v: f32, k: f32| if k > 1e-10 { v / k } else { v };
+                        (
+                            Vec3::new(unscale(p.x, kx), unscale(p.y, ky), unscale(p.z, kz)),
+                            q,
+                        )
+                    }
+                    None => (world_pos, world_quat),
+                };
+
+            if flat {
                 local_pos.z = 0.0;
             }
 
-            writes.push((*entity_id, local_pos, local_quat));
+            let write = Written {
+                stamp,
+                at: *iso,
+                lift,
+                flat,
+            };
+            writes.push((*entity_id, stamp, write, local_pos, local_quat));
         }
 
-        for (entity_id, pos, quat) in writes {
-            let before = world.write_stamp(entity_id);
+        // When nothing was written since the passes before the step looked,
+        // what is written here is all there is for them to look at, and a
+        // pose is nothing to them but to a collider under the body
+        let quiet = self.marks.all().map(|m| {
+            world
+                .written_since(*m)
+                .is_some_and(|mut ids| ids.next().is_none())
+        });
+
+        for (entity_id, before, mut write, pos, quat) in writes {
             let Some(mut components) = world.get_components_mut(entity_id) else {
                 continue;
             };
-            components.set_field(
+            components.set_numbers(
                 comp::TRANSFORM,
-                "position",
-                toml::Value::Array(vec![
-                    toml::Value::Float(pos.x as f64),
-                    toml::Value::Float(pos.y as f64),
-                    toml::Value::Float(pos.z as f64),
-                ]),
+                &[
+                    ("position", &[pos.x, pos.y, pos.z]),
+                    ("rotation_quat", &quat),
+                ],
             );
-            components.set_field(
-                comp::TRANSFORM,
-                "rotation_quat",
-                toml::Value::Array(quat.iter().map(|c| toml::Value::Float(*c as f64)).collect()),
-            );
+            write.stamp = components.stamp();
+            if !world.children(entity_id).is_empty() {
+                self.posed.push(entity_id);
+            }
             // A pose is no layer, mask or scale: when the collider's last
             // look was at the stamp just before this write, it stays seen
             // (#1221), so a falling body is not looked at every step
-            let after = world.write_stamp(entity_id);
             if let Some(seen) = self.seen.get_mut(&entity_id) {
-                if seen.stamp.is_some() && seen.stamp == before {
-                    seen.stamp = after;
+                if seen.stamp == Some(before) {
+                    seen.stamp = Some(write.stamp);
                 }
             }
             // Nor is it a `rigidbody` field (#1773), and it is the pose a
             // script's write is told from (#1650): the same numbers read
             // back as `pose_of` reads them, an f32 through an f64
             if let Some(seen) = self.bodies_seen.get_mut(&entity_id) {
-                if seen.stamp.is_some() && seen.stamp == before {
-                    seen.stamp = after;
+                if seen.stamp == Some(before) {
+                    seen.stamp = Some(write.stamp);
                 }
                 seen.pose = Some(([pos.x, pos.y, pos.z], quat_normalize(&quat)));
+                seen.written = Some(write);
+            }
+        }
+        let now = world.write_mark();
+        for (mark, quiet) in self.marks.all().into_iter().zip(quiet) {
+            if quiet {
+                *mark = now;
             }
         }
     }
 
     /// Bring made bodies up to their `rigidbody` tables each step (#1773):
     /// `body_type`, `mode_2d`, `mass`, the two dampings, `gravity_scale`,
-    /// `ccd` and `soft_ccd`, set through Rapier's setters on the same body,
+    /// `ccd` and `soft_ccd`, set on the same body,
     /// which is woken. A body whose entity wasn't written since the last
     /// look is skipped unread, and only a field whose value as written
     /// moved is set, so a package that sets a body's damping or mass
@@ -1381,7 +1424,7 @@ impl PhysicsSync {
     /// step and one let go is not.
     ///
     /// A dynamic body whose transform was written since the last look
-    /// (not by `sync_from_rapier`: a script's `set_position`,
+    /// (not by `sync_from_physics`: a script's `set_position`,
     /// `set_rotation`, a tween) is moved there, keeping its velocity
     /// (#1650); before, the step's write-back put it straight back. Its
     /// fields are set first, so a body made dynamic and placed in one
@@ -1502,7 +1545,7 @@ impl PhysicsSync {
         let was_dynamic = body.is_dynamic();
 
         if moved[BODY_TYPE] {
-            body.set_body_type(rapier_body_type(body_type), true);
+            body.set_body_type(body_type_of(body_type), true);
             // A body made kinematic mid-frame is posed from where it is
             self.kin_frame_start.remove(&handle);
             self.file_body(entity_id, body.body_type());
@@ -1532,7 +1575,7 @@ impl PhysicsSync {
         let is_fixed = body.is_fixed();
         let is_dynamic = body.is_dynamic();
         if !is_fixed {
-            body.wake_up(true);
+            body.wake_up();
         }
 
         if moved[MASS] {
@@ -1644,15 +1687,7 @@ impl PhysicsSync {
             let iso = self.body_world_pose(world, entity_id, mode_2d);
 
             if let Some(body_mut) = physics.rigid_body_set.get_mut(body_handle) {
-                // Rapier refreshes a body's world centre of mass only for
-                // active dynamic bodies, so a kinematic body's stays at its
-                // creation pose and the joint solver's lever arm (angvel x
-                // (anchor - com)) grows with every metre driven: a turning
-                // parent then flings its jointed children. Recompute from the
-                // current pose before each step.
-                body_mut.recompute_mass_properties_from_colliders(&physics.collider_set);
                 let cur = *body_mut.position();
-                self.kin_start.insert(body_handle, cur);
                 let start = *self.kin_frame_start.entry(body_handle).or_insert(cur);
                 let next = if frac >= 1.0 {
                     iso
@@ -1676,7 +1711,8 @@ impl PhysicsSync {
         // need a look (#1839): those entities and everything under them,
         // or every collider when the world's log doesn't say
         let ids: Vec<EntityId> = match written_since(world, &mut self.marks.colliders) {
-            Some(written) => {
+            Some(mut written) => {
+                written.append(&mut self.posed);
                 let mut ids = Vec::new();
                 let mut under = Vec::new();
                 for id in written {
@@ -1692,7 +1728,10 @@ impl PhysicsSync {
                 ids.dedup();
                 ids
             }
-            None => self.seen.keys().copied().collect(),
+            None => {
+                self.posed.clear();
+                self.seen.keys().copied().collect()
+            }
         };
         let layers = &self.layers;
         let rereads = &mut self.rereads;
@@ -1752,7 +1791,7 @@ impl PhysicsSync {
                             .parent()
                             .and_then(|h| physics.rigid_body_set.get_mut(h))
                         {
-                            b.wake_up(true);
+                            b.wake_up();
                         }
                     }
                 }
@@ -1783,7 +1822,7 @@ impl PhysicsSync {
                             .parent()
                             .and_then(|h| physics.rigid_body_set.get_mut(h))
                         {
-                            b.wake_up(true);
+                            b.wake_up();
                         }
                     }
                 }
@@ -1811,7 +1850,7 @@ impl PhysicsSync {
     }
 
     /// Remake one collider's shape and its pose on the body at `scale`,
-    /// as `sync_to_rapier` made them, through `collider_shape` (and so the
+    /// as `sync_to_physics` made them, through `collider_shape` (and so the
     /// mesh-shape cache). The body is woken: it may now overlap what it
     /// rests on, or have room to fall.
     fn rescale_collider(
@@ -1848,20 +1887,19 @@ impl PhysicsSync {
         if let Some(body_handle) = collider.parent() {
             self.recarry_mass(physics, entity_id, body_handle, col_handle);
             if let Some(b) = physics.rigid_body_set.get_mut(body_handle) {
-                b.wake_up(true);
+                b.wake_up();
             }
         }
         if fixed {
             physics.touch_static(now.map_or(was, |now| was.merged(&now)));
         }
-        physics.queries_reshaped(col_handle);
     }
 
     // ------------------------------------------------------------------
     // Joints (ADR 0069)
     // ------------------------------------------------------------------
 
-    /// Create Rapier impulse joints for entities carrying a `joint` component.
+    /// Create joints for entities carrying a `joint` component.
     ///
     /// The jointed entity is `body2`; `joint.parent` (an entity name) or, when
     /// empty, the transform parent is `body1`. Both must already have bodies;
@@ -1878,7 +1916,7 @@ impl PhysicsSync {
                 continue;
             }
 
-            let kind = JointKind::read(&jd);
+            let kind = joint_kind(&jd);
 
             let parent_name = jd.str("parent", "");
             let parent_id = if parent_name.is_empty() {
@@ -1946,50 +1984,30 @@ impl PhysicsSync {
             let ax_c = na::UnitVector3::new_normalize(na::Vector3::from(axis_child));
             let ax_p = na::UnitVector3::new_normalize(na::Vector3::from(axis_parent));
 
-            let mut joint: GenericJoint = match kind {
-                JointKind::Hinge => {
-                    let mut g: GenericJoint = RevoluteJointBuilder::new(ax_c)
-                        .local_anchor1(a_p)
-                        .local_anchor2(a_c)
-                        .into();
-                    // `new(axis)` seeds both frames with the child axis; the
-                    // parent's copy must be expressed in the parent's frame.
-                    g.set_local_axis1(ax_p);
-                    g
+            let (frame1, frame2) = match kind {
+                // X of each body's frame along the joint's axis there
+                JointKind::Hinge | JointKind::Prismatic => {
+                    (joint::frame(a_p, ax_p), joint::frame(a_c, ax_c))
                 }
-                JointKind::Prismatic => PrismaticJointBuilder::new(ax_c)
-                    .local_anchor1(a_p)
-                    .local_anchor2(a_c)
-                    .local_axis1(ax_p)
-                    .local_axis2(ax_c)
-                    .into(),
-                JointKind::Spherical => SphericalJointBuilder::new()
-                    .local_anchor1(a_p)
-                    .local_anchor2(a_c)
-                    .into(),
-                JointKind::Fixed => FixedJointBuilder::new()
-                    .local_frame1(Isometry::from_parts(
-                        a_p.coords.into(),
-                        quat_to_na(rel_quat),
-                    ))
-                    .local_frame2(Isometry::translation(a_c.x, a_c.y, a_c.z))
-                    .into(),
+                JointKind::Spherical => (
+                    Isometry::from(Translation::from(a_p)),
+                    Isometry::from(Translation::from(a_c)),
+                ),
+                JointKind::Fixed => (
+                    Isometry::from_parts(a_p.coords.into(), quat_to_na(rel_quat)),
+                    Isometry::from(Translation::from(a_c)),
+                ),
             };
-
-            joint.set_contacts_enabled(jd.bool("contacts_enabled", false));
-
             let params = read_joint_params(&jd, kind);
-            if kind != JointKind::Fixed {
-                apply_joint_params(&mut joint, &params);
-            }
+            let mut joint = Joint::new(kind, frame1, frame2);
+            joint.contacts_enabled = jd.bool("contacts_enabled", false);
+            params.apply(&mut joint);
 
-            let handle = physics.insert_impulse_joint(parent_handle, child_handle, joint);
-            // A jointed body must never sleep: Rapier does not wake a sleeping
-            // dynamic body when the kinematic body it is jointed to moves, so a
-            // scripted parent would drive off and leave the child behind.
+            let handle = physics.insert_joint(parent_handle, child_handle, joint);
+            // (Hanging on a kinematic body that moves, it is kept awake by
+            // the step)
             if let Some(body) = physics.get_rigid_body_mut(child_handle) {
-                *body.activation_mut() = rapier3d::dynamics::RigidBodyActivation::cannot_sleep();
-                body.wake_up(true);
+                body.wake_up();
             }
             self.joint_map.insert(entity_id, handle);
             self.joint_cache.insert(entity_id, params);
@@ -1997,15 +2015,15 @@ impl PhysicsSync {
     }
 
     /// Push changed motor targets / gains / limits from the `joint` component
-    /// into the live Rapier joint. Cheap: one component read per jointed entity,
-    /// and Rapier is only touched when something differs from the last push.
+    /// into the live joint. Cheap: one component read per jointed entity, and
+    /// the joint is only touched when something differs from the last push.
     pub fn update_joint_targets(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
         for (entity_id, handle) in &self.joint_map {
             let jd = world.view(*entity_id, components::JOINT);
             if !jd.exists() {
                 continue;
             }
-            let kind = JointKind::read(&jd);
+            let kind = joint_kind(&jd);
             if kind == JointKind::Fixed {
                 continue;
             }
@@ -2013,21 +2031,21 @@ impl PhysicsSync {
             if self.joint_cache.get(entity_id) == Some(&params) {
                 continue;
             }
-            if let Some(joint) = physics.get_impulse_joint_mut(*handle) {
-                apply_joint_params(&mut joint.data, &params);
+            if let Some(joint) = physics.get_joint_mut(*handle) {
+                params.apply(&mut joint.data);
             }
             if let Some(body) = self
                 .body_map
                 .get(entity_id)
                 .and_then(|h| physics.get_rigid_body_mut(*h))
             {
-                body.wake_up(true);
+                body.wake_up();
             }
             self.joint_cache.insert(*entity_id, params);
         }
     }
 
-    /// Forget every joint attached to `body_handle` (Rapier drops them itself
+    /// Forget every joint attached to `body_handle` (the world drops them itself
     /// when the body is removed; this keeps the maps from dangling).
     pub(crate) fn forget_joints_of_body(
         &mut self,
@@ -2039,7 +2057,7 @@ impl PhysicsSync {
             .iter()
             .filter(|(_, h)| {
                 physics
-                    .impulse_joint_set
+                    .joint_set
                     .get(**h)
                     .map(|j| j.body1 == body_handle || j.body2 == body_handle)
                     .unwrap_or(true)
@@ -2054,25 +2072,23 @@ impl PhysicsSync {
 
     /// Re-seat jointed dynamic bodies on their kinematic parents after a step.
     ///
-    /// Rapier solves a joint against the kinematic body's start-of-step pose
-    /// and matches velocities along the tangent, so when a scripted parent
-    /// moves on a curve (or turns under the child) the anchors separate a few
-    /// millimetres a step and the locked rotations drift, and the joint never
-    /// measures the error because the parent has already moved on. Over a turn
-    /// that grows into a visible slip or a part lying on its side. After the
+    /// The solver is soft: a joint to a scripted parent that speeds up or
+    /// turns under the child trails it by a little, and what trails shows as
+    /// a slip between the two parts of one thing. After the
     /// step, rebuild the child's pose from the parent's joint frame: locked
     /// linear and angular axes are made exact, free axes keep the simulated
-    /// coordinate (clamped to the joint's limits). Velocities are left alone
-    /// so springs still overshoot and settle.
+    /// coordinate (clamped to the joint's limits). Velocities are made to
+    /// match: the parent's where the joint is, and the child's own along
+    /// what is free, so springs still overshoot and settle, and a parent
+    /// that stops dead doesn't leave its child shaking.
     ///
-    /// Reaching a limit also cancels the relative velocity into it, so a stop
-    /// is inelastic instead of trading impulses with Rapier's own limit
+    /// Reaching a slide's limit also takes away the speed into it, so a stop
+    /// is inelastic instead of trading impulses with the joint's own limit
     /// constraint step after step.
-    pub fn project_kinematic_joints(&mut self, physics: &mut PhysicsWorld, dt: f32) {
-        let mut updates: Vec<(RigidBodyHandle, Isometry<f32>, Option<na::Vector3<f32>>)> =
-            Vec::new();
+    pub fn project_kinematic_joints(&mut self, physics: &mut PhysicsWorld) {
+        let mut updates: Vec<(RigidBodyHandle, Isometry<f32>, [Vector<f32>; 2])> = Vec::new();
         for &handle in self.joint_map.values() {
-            let Some(joint) = physics.impulse_joint_set.get(handle) else {
+            let Some(joint) = physics.joint_set.get(handle) else {
                 continue;
             };
             let (Some(b1), Some(b2)) = (
@@ -2085,15 +2101,11 @@ impl PhysicsSync {
                 continue;
             }
             let data = &joint.data;
-            let locked = data.locked_axes;
-            let f1 = b1.position() * data.local_frame1; // joint frame from the parent
+            let f1 = b1.position() * data.frame1; // joint frame from the parent
 
-            // Rapier's angular motor measures the hinge angle as
-            // asin(rel_quat.imag[axis]) with no clamp: a twist near 180 deg
-            // whose quaternion norm has drifted a few 1e-6 over 1.0 gives NaN,
-            // and the solver writes it into the child's pose and velocity for
-            // good (the pod vanished from the trick bench). Rebuild such a
-            // child from the parent frame at the motor's target angle, at rest.
+            // A pose or a velocity that isn't a number would stay one for
+            // good. Rebuild such a child from the parent frame at the motor's
+            // target angle, at rest.
             let pose_finite = b2
                 .position()
                 .translation
@@ -2104,138 +2116,87 @@ impl PhysicsSync {
             let vel_finite = b2.linvel().iter().all(|c| c.is_finite())
                 && b2.angvel().iter().all(|c| c.is_finite());
             if !pose_finite || !vel_finite {
-                let axis_i = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ]
-                    .into_iter()
-                    .find(|a| {
-                        !locked.contains((*a).into()) && data.motor_axes.contains((*a).into())
-                    });
-                let rel = match axis_i {
-                    Some(a) => {
+                let turns = matches!(data.kind, JointKind::Hinge | JointKind::Spherical);
+                let rel = match data.motor.filter(|_| turns) {
+                    Some(motor) => {
                         let mut v = na::Vector3::zeros();
-                        v[a as usize - 3] = 1.0;
-                        na::UnitQuaternion::from_axis_angle(
-                            &na::UnitVector3::new_normalize(v),
-                            data.motors[a as usize].target_pos,
-                        )
+                        v[data.axis] = 1.0;
+                        na::UnitQuaternion::from_scaled_axis(v * motor.target)
                     }
                     None => na::UnitQuaternion::identity(),
                 };
                 let f2 = Isometry::from_parts(f1.translation, f1.rotation * rel);
-                let pose = f2 * data.local_frame2.inverse();
+                let pose = f2 * data.frame2.inverse();
                 if self.nan_warned.insert(joint.body2) {
                     tracing::warn!(
                         "physics: jointed body {:?} went non-finite; re-seated on its parent at the motor target",
                         joint.body2
                     );
                 }
-                updates.push((joint.body2, pose, Some(na::Vector3::zeros())));
+                updates.push((joint.body2, pose, [Vector::zeros(); 2]));
                 continue;
             }
-            let f2 = b2.position() * data.local_frame2; // joint frame from the child
-
-            // Linear: child anchor offset in the parent's joint frame. Locked
-            // axes go to zero; a free axis keeps its geometric coordinate,
-            // clamped to the limits.
-            let geom = f1.rotation.inverse() * (f2.translation.vector - f1.translation.vector);
-            // Parent step velocity from its own start and end poses, for the
-            // relative velocity at the anchor when a limit is hit.
-            let (v1, w1) = match self.kin_start.get(&joint.body1) {
-                Some(start) if dt > 0.0 => {
-                    let end = b1.position();
-                    let v = (end.translation.vector - start.translation.vector) / dt;
-                    let dq = end.rotation * start.rotation.inverse();
-                    (v, dq.scaled_axis() / dt)
-                }
-                _ => (na::Vector3::zeros(), na::Vector3::zeros()),
-            };
-            let rel_v = b2.linvel() - (v1 + w1.cross(&(f2.translation.vector - b1.translation())));
-            let rel_v_local = f1.rotation.inverse() * rel_v;
-            let mut o = na::Vector3::zeros();
-            let mut vel_fix = na::Vector3::zeros();
-            let mut fix_vel = false;
-            let lin = [JointAxis::LinX, JointAxis::LinY, JointAxis::LinZ];
-            let lin_mask = [
-                JointAxesMask::LIN_X,
-                JointAxesMask::LIN_Y,
-                JointAxesMask::LIN_Z,
-            ];
-            for i in 0..3 {
-                if locked.contains(lin_mask[i]) {
-                    continue;
-                }
-                let mut c = geom[i];
-                if data.limit_axes.contains(lin_mask[i]) {
-                    let l = data.limits[lin[i] as usize];
-                    let clamped = c.clamp(l.min, l.max);
-                    if clamped != c {
-                        vel_fix[i] = -rel_v_local[i];
-                        fix_vel = true;
-                    }
-                    c = clamped;
-                }
-                o[i] = c;
+            if b2.is_sleeping() {
+                continue;
             }
-            let new_vel = if fix_vel {
-                Some(b2.linvel() + f1.rotation * vel_fix)
-            } else {
-                None
-            };
+            let f2 = b2.position() * data.frame2; // joint frame from the child
+            let axis = f1.rotation * Vector::x(); // a hinge's, a slide's
 
-            // Angular: relative rotation of the child frame in the parent frame,
-            // reduced to the twist about a single free axis, or identity when
-            // all three are locked. Two or three free axes are left alone.
+            // Where the child is along its slide, held to the limits, and
+            // how it is turned: a hinge keeps what of that is about its
+            // axis, a ball joint all of it. What is locked is made exact.
+            let mut slide = 0.0;
+            let mut stopped = false;
+            if data.kind == JointKind::Prismatic {
+                let at = (f2.translation.vector - f1.translation.vector).dot(&axis);
+                slide = data.limits.map_or(at, |[low, high]| at.clamp(low, high));
+                stopped = slide != at;
+            }
             let rel = f1.rotation.inverse() * f2.rotation;
-            let ang_free = [
-                !locked.contains(JointAxesMask::ANG_X),
-                !locked.contains(JointAxesMask::ANG_Y),
-                !locked.contains(JointAxesMask::ANG_Z),
-            ];
-            let new_rel = match ang_free.iter().filter(|f| **f).count() {
-                0 => na::UnitQuaternion::identity(),
-                1 => {
-                    let q = rel.quaternion();
-                    let (i, j, k) = if ang_free[0] {
-                        (q.i, 0.0, 0.0)
-                    } else if ang_free[1] {
-                        (0.0, q.j, 0.0)
-                    } else {
-                        (0.0, 0.0, q.k)
-                    };
-                    let twist = na::Quaternion::new(q.w, i, j, k);
-                    if twist.norm_squared() < 1e-12 {
-                        na::UnitQuaternion::identity()
-                    } else {
-                        na::UnitQuaternion::from_quaternion(twist)
-                    }
+            let rel = match data.kind {
+                JointKind::Hinge => {
+                    na::UnitQuaternion::from_scaled_axis(Vector::x() * joint::twist(&rel, 0))
                 }
-                _ => rel,
+                JointKind::Spherical => rel,
+                JointKind::Prismatic | JointKind::Fixed => na::UnitQuaternion::identity(),
             };
+            let anchor = f1.translation.vector + axis * slide;
+            let mut pose =
+                Isometry::from_parts(anchor.into(), f1.rotation * rel) * data.frame2.inverse();
+            // Products of f32 unit quaternions drift off unit norm
+            pose.rotation = na::UnitQuaternion::new_normalize(pose.rotation.into_inner());
 
-            let new_f2 = Isometry::from_parts(
-                (f1.translation.vector + f1.rotation * o).into(),
-                f1.rotation * new_rel,
-            );
-            let mut new_pose = new_f2 * data.local_frame2.inverse();
-            // Products of f32 unit quaternions drift off unit norm; Rapier
-            // never renormalises, and the motor's asin needs |imag| <= 1.
-            new_pose.rotation = na::UnitQuaternion::new_normalize(new_pose.rotation.into_inner());
+            // And the same of how it moves: as the parent does there, with
+            // its own speed along the slide or about the axis
+            let (w1, w2) = (b1.angvel(), b2.angvel());
+            let angvel = match data.kind {
+                JointKind::Hinge => w1 + axis * (w2 - w1).dot(&axis),
+                JointKind::Spherical => *w2,
+                JointKind::Prismatic | JointKind::Fixed => *w1,
+            };
+            let carried = b1.velocity_at_point(&anchor.into());
+            let mut own = Vector::zeros();
+            if data.kind == JointKind::Prismatic && !stopped {
+                let there = b2.velocity_at_point(&f2.translation.vector.into());
+                own = axis * (there - carried).dot(&axis);
+            }
+            let com = (pose * b2.mass_properties().local_com).coords;
+            let linvel = carried + own + angvel.cross(&(com - anchor));
+
             let cur = b2.position();
-            let moved = (new_pose.translation.vector - cur.translation.vector).norm_squared()
-                > 1e-12
-                || new_pose.rotation.angle_to(&cur.rotation) > 1e-5;
-            if moved || new_vel.is_some() {
-                updates.push((joint.body2, new_pose, new_vel));
+            let moved = (pose.translation.vector - cur.translation.vector).norm_squared() > 1e-12
+                || pose.rotation.angle_to(&cur.rotation) > 1e-5
+                || (linvel - b2.linvel()).norm_squared() > 1e-8
+                || (angvel - b2.angvel()).norm_squared() > 1e-8;
+            if moved {
+                updates.push((joint.body2, pose, [linvel, angvel]));
             }
         }
-        for (handle, pose, vel) in updates {
+        for (handle, pose, [linvel, angvel]) in updates {
             if let Some(body) = physics.get_rigid_body_mut(handle) {
                 body.set_position(pose, true);
-                if let Some(v) = vel {
-                    body.set_linvel(v, true);
-                    if v == na::Vector3::zeros() {
-                        body.set_angvel(na::Vector3::zeros(), true);
-                    }
-                }
+                body.set_linvel(linvel, true);
+                body.set_angvel(angvel, true);
             }
         }
     }
@@ -2244,19 +2205,14 @@ impl PhysicsSync {
     /// prismatic displacement in metres, `None` for other kinds or no joint.
     pub fn joint_position(&self, entity_id: EntityId, physics: &PhysicsWorld) -> Option<f32> {
         let handle = *self.joint_map.get(&entity_id)?;
-        let joint = physics.impulse_joint_set.get(handle)?;
+        let joint = physics.joint_set.get(handle)?;
         let b1 = physics.get_rigid_body(joint.body1)?;
         let b2 = physics.get_rigid_body(joint.body2)?;
-        if let Some(rev) = joint.data.as_revolute() {
-            return Some(rev.angle(b1.rotation(), b2.rotation()).to_degrees());
-        }
-        if joint.data.as_prismatic().is_some() {
-            let anchor1 = b1.position() * joint.data.local_anchor1();
-            let anchor2 = b2.position() * joint.data.local_anchor2();
-            let axis1 = b1.position() * joint.data.local_axis1();
-            return Some((anchor2 - anchor1).dot(&axis1));
-        }
-        None
+        let at = joint.data.coordinate(b1.position(), b2.position())?;
+        Some(match joint.data.kind {
+            JointKind::Hinge => at.to_degrees(),
+            _ => at,
+        })
     }
 
     /// Get the rigid body handle for an entity
@@ -2264,8 +2220,9 @@ impl PhysicsSync {
         self.body_map.get(&entity_id).copied()
     }
 
-    /// Get the impulse joint handle for a jointed entity
-    pub fn get_joint_handle(&self, entity_id: EntityId) -> Option<ImpulseJointHandle> {
+    /// Get the joint handle for a jointed entity
+    #[cfg(test)]
+    pub(crate) fn get_joint_handle(&self, entity_id: EntityId) -> Option<JointHandle> {
         self.joint_map.get(&entity_id).copied()
     }
 
@@ -2286,12 +2243,10 @@ impl PhysicsSync {
         friction: f32,
         restitution: f32,
     ) {
-        let rapier_vertices: Vec<rapier3d::na::Point3<f32>> = vertices
-            .into_iter()
-            .map(|v| rapier3d::na::Point3::new(v[0], v[1], v[2]))
-            .collect();
-
-        let shape = SharedShape::trimesh(rapier_vertices, indices);
+        let points: Vec<Point<f32>> = vertices.into_iter().map(Point::from).collect();
+        let Some(shape) = surface_shape(&points, &indices, true) else {
+            return;
+        };
         self.attach_trimesh(
             entity_id,
             physics,
@@ -2328,9 +2283,10 @@ impl PhysicsSync {
 
     /// A fixed body holding a heightfield (#1219): the terrain's collider.
     /// Each cell is split from its (x0, z0) corner to its (x1, z1) one, as
-    /// the terrain's mesh is (Parry's zigzag), so the surface is the mesh's
-    /// triangle for triangle; internal edges are fixed, so nothing rolling
-    /// or walking over a cell edge is knocked up by it. A grid under 2 x 2
+    /// the terrain's mesh is, so the surface is the mesh's
+    /// triangle for triangle; a contact's normal is held to what the
+    /// neighbouring cells allow, so nothing rolling or walking over a cell
+    /// edge is knocked up by it. A grid under 2 x 2
     /// makes no collider.
     pub fn register_static_heightfield(
         &mut self,
@@ -2371,7 +2327,7 @@ impl PhysicsSync {
         let [width, depth] = size;
         let body_handle = physics.insert_rigid_body(RigidBodyBuilder::fixed().build());
         self.body_map.insert(entity_id, body_handle);
-        // Parry centres a heightfield on its origin; the terrain's grid
+        // A heightfield is centred on its collider; the terrain's grid
         // starts at `origin`
         let collider = ColliderBuilder::new(shape)
             .translation(vector![
@@ -2390,25 +2346,22 @@ impl PhysicsSync {
     }
 
     /// A fixed body holding the surface of a solid (#1674): triangles wound
-    /// counter-clockwise from outside, met from there alone, their internal
-    /// edges fixed ([`trimesh_flags`]). Triangles with two corners at one
+    /// counter-clockwise from outside, met from there alone, a contact held
+    /// to what the neighbouring faces allow ([`surface_shape`]). Triangles with two corners at one
     /// point are left out; a mesh of nothing else makes no collider.
     pub fn register_static_solid(
         &mut self,
         entity_id: EntityId,
         physics: &mut PhysicsWorld,
         vertices: Vec<[f32; 3]>,
-        mut indices: Vec<[u32; 3]>,
+        indices: Vec<[u32; 3]>,
         friction: f32,
         restitution: f32,
     ) {
-        let at = |i: u32| vertices[i as usize];
-        indices.retain(|&[a, b, c]| at(a) != at(b) && at(b) != at(c) && at(c) != at(a));
-        if indices.is_empty() {
+        let points: Vec<Point<f32>> = vertices.into_iter().map(Point::from).collect();
+        let Some(shape) = surface_shape(&points, &indices, false) else {
             return;
-        }
-        let points: Vec<Point<f32>> = vertices.iter().map(|v| Point::from(*v)).collect();
-        let shape = SharedShape::trimesh_with_flags(points, indices, trimesh_flags(false));
+        };
         let body_handle = physics.insert_rigid_body(RigidBodyBuilder::fixed().build());
         self.body_map.insert(entity_id, body_handle);
         self.attach_trimesh(
@@ -2452,54 +2405,51 @@ impl PhysicsSync {
 // Joint parameter plumbing
 // ----------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum JointKind {
-    Hinge,
-    Prismatic,
-    Spherical,
-    Fixed,
-}
-
-impl JointKind {
-    /// `joint.type`; an unknown one is reported and is a hinge, the default.
-    fn read(jd: &ComponentView) -> Self {
-        match jd.choice("type", JOINT_TYPES, "hinge") {
-            "prismatic" | "slider" => JointKind::Prismatic,
-            "spherical" | "ball" => JointKind::Spherical,
-            "fixed" => JointKind::Fixed,
-            _ => JointKind::Hinge,
-        }
-    }
-
-    /// Whether the joint coordinate is an angle (authored in degrees).
-    fn angular(self) -> bool {
-        matches!(self, JointKind::Hinge | JointKind::Spherical)
+/// `joint.type`; an unknown one is reported and is a hinge, the default.
+fn joint_kind(jd: &ComponentView) -> JointKind {
+    match jd.choice("type", JOINT_TYPES, "hinge") {
+        "prismatic" | "slider" => JointKind::Prismatic,
+        "spherical" | "ball" => JointKind::Spherical,
+        "fixed" => JointKind::Fixed,
+        _ => JointKind::Hinge,
     }
 }
 
-/// Motor and limit settings as last pushed into Rapier (radians / metres).
+/// Motor and limit settings as last put on a joint (radians / metres).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct JointParams {
-    axis: JointAxis,
-    target: f32,
-    stiffness: f32,
-    damping: f32,
-    max_force: f32,
-    model: MotorModel,
+    axis: usize,
+    motor: Option<Motor>,
     limits: Option<[f32; 2]>,
 }
 
+impl JointParams {
+    fn apply(&self, joint: &mut Joint) {
+        joint.axis = self.axis;
+        joint.motor = self.motor;
+        joint.limits = self.limits;
+    }
+}
+
 fn read_joint_params(jd: &ComponentView, kind: JointKind) -> JointParams {
+    if kind == JointKind::Fixed {
+        return JointParams {
+            axis: 0,
+            motor: None,
+            limits: None,
+        };
+    }
     let axis = match kind {
-        JointKind::Prismatic => JointAxis::LinX,
         JointKind::Spherical => match jd.choice("motor_axis", &["x", "y", "z"], "x") {
-            "y" => JointAxis::AngY,
-            "z" => JointAxis::AngZ,
-            _ => JointAxis::AngX,
+            "y" => 1,
+            "z" => 2,
+            _ => 0,
         },
-        _ => JointAxis::AngX,
+        _ => 0,
     };
-    let unit = if kind.angular() {
+    // An angle is authored in degrees
+    let angular = kind != JointKind::Prismatic;
+    let unit = if angular {
         std::f32::consts::PI / 180.0
     } else {
         1.0
@@ -2508,10 +2458,15 @@ fn read_joint_params(jd: &ComponentView, kind: JointKind) -> JointParams {
     let stiffness = jd.f32("motor_stiffness", 0.0).max(0.0);
     let damping = jd.f32("motor_damping", 0.0).max(0.0);
     let max_force = jd.f32("motor_max_force", 0.0).max(0.0);
-    let model = match jd.choice("motor_model", &["acceleration", "force"], "acceleration") {
-        "force" => MotorModel::ForceBased,
-        _ => MotorModel::AccelerationBased,
-    };
+    let force_based =
+        jd.choice("motor_model", &["acceleration", "force"], "acceleration") == "force";
+    let motor = (stiffness > 0.0 || damping > 0.0).then_some(Motor {
+        target,
+        stiffness,
+        damping,
+        max_force: if max_force > 0.0 { max_force } else { f32::MAX },
+        force_based,
+    });
     // `[min, max]`; min >= max means free, so only the shape is reported
     let limits = jd
         .raw("limits")
@@ -2535,35 +2490,8 @@ fn read_joint_params(jd: &ComponentView, kind: JointKind) -> JointParams {
         .filter(|l| l[0] < l[1]);
     JointParams {
         axis,
-        target,
-        stiffness,
-        damping,
-        max_force,
-        model,
+        motor,
         limits,
-    }
-}
-
-fn apply_joint_params(joint: &mut GenericJoint, p: &JointParams) {
-    if p.stiffness > 0.0 || p.damping > 0.0 {
-        joint.set_motor_position(p.axis, p.target, p.stiffness, p.damping);
-        joint.set_motor_model(p.axis, p.model);
-        joint.set_motor_max_force(
-            p.axis,
-            if p.max_force > 0.0 {
-                p.max_force
-            } else {
-                f32::MAX
-            },
-        );
-    } else {
-        joint.motor_axes.remove(p.axis.into());
-    }
-    match p.limits {
-        Some(l) => {
-            joint.set_limits(p.axis, l);
-        }
-        None => joint.limit_axes.remove(p.axis.into()),
     }
 }
 
@@ -2585,7 +2513,7 @@ pub(crate) fn iso_to_mat4(iso: &Isometry<f32>) -> [[f32; 4]; 4] {
 
 fn quat_to_na(q: [f32; 4]) -> na::UnitQuaternion<f32> {
     // Renormalise: matrix-extracted quaternions are off unit by a few ulps,
-    // and Rapier's motors assume exact unit rotations.
+    // and the solver assumes exact unit rotations.
     na::UnitQuaternion::new_normalize(na::Quaternion::new(q[3], q[0], q[1], q[2]))
 }
 
@@ -2604,7 +2532,7 @@ fn normalize_or_x(v: [f32; 3]) -> [f32; 3] {
 
 /// Lift so the body centre sits at the sprite's visual centre: with
 /// `anchor_y = 0` (bottom-anchored) the centre is `height / 2` above the
-/// entity position. `sync_from_rapier` reverses it.
+/// entity position. `sync_from_physics` reverses it.
 fn sprite_anchor_offset_y(world: &FlintWorld, id: EntityId) -> f32 {
     let sprite = world.view(id, SPRITE);
     if !sprite.exists() {
@@ -2645,8 +2573,7 @@ fn collider_local_isometry(
 
 /// An entity's `rigidbody.mass`, the body's whole mass in kilograms
 /// (#1762). None, zero or a negative one is reported and weighs the
-/// default 1 kg: Rapier makes a massless dynamic body fall through
-/// everything.
+/// default 1 kg: nothing can push a body of no mass.
 fn body_mass(world: &FlintWorld, id: EntityId, rb: &ComponentView) -> f32 {
     let mass = rb.f32("mass", 1.0);
     if mass.is_finite() && mass > 0.0 {
@@ -2671,10 +2598,7 @@ fn sphere_mass(centre: Vector<f32>, mass: f32) -> MassProperties {
 /// shape's centre and its inertia at that mass. A shape with no volume
 /// (a flat mesh) holds it as a small sphere at its place.
 fn mass_in_shape(collider: &Collider, mass: f32) -> MassProperties {
-    let local = collider
-        .position_wrt_parent()
-        .copied()
-        .unwrap_or_else(|| *collider.position());
+    let local = collider.position_wrt_parent().copied().unwrap_or_default();
     let mut props = collider.shape().mass_properties(1.0);
     if !(props.mass().is_finite() && props.mass() > 1e-9) {
         return sphere_mass(local.translation.vector, mass);
@@ -2819,7 +2743,7 @@ fn compute_bounds_center(bounds: &ComponentView) -> Option<[f32; 3]> {
 }
 
 /// A terrain's heightfield shape (#1219): every cell split as the chunk
-/// mesh is, its internal edges fixed. `None` (warned) for a grid that makes
+/// mesh is. `None` (warned) for a grid that makes
 /// none. It needs no world, so a streamed tile's is made on its worker
 /// thread (#1889).
 pub fn heightfield_shape(
@@ -2842,16 +2766,8 @@ pub fn heightfield_shape(
         );
         return None;
     }
-    let matrix = na::DMatrix::from_fn(rows, columns, |i, j| heights[i * columns + j]);
-    let mut shape = rapier3d::parry::shape::HeightField::with_flags(
-        matrix,
-        vector![width, 1.0, depth],
-        rapier3d::parry::shape::HeightFieldFlags::FIX_INTERNAL_EDGES,
-    );
-    shape
-        .cells_statuses_mut()
-        .fill(rapier3d::parry::shape::HeightFieldCellStatus::ZIGZAG_SUBDIVISION);
-    Some(SharedShape::new(shape))
+    HeightField::new(columns, rows, heights, width, depth)
+        .map(|field| SharedShape::new(Shape::HeightField(field)))
 }
 
 #[cfg(test)]
@@ -2898,7 +2814,7 @@ mod tests {
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
 
-        sync.sync_to_rapier(&flint_world, &mut physics);
+        sync.sync_to_physics(&flint_world, &mut physics);
 
         assert!(sync.body_map.contains_key(&id));
         assert!(sync.collider_map.contains_key(&id));
@@ -2917,7 +2833,7 @@ mod tests {
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
 
-        sync.sync_to_rapier(&flint_world, &mut physics);
+        sync.sync_to_physics(&flint_world, &mut physics);
 
         // Step physics
         for _ in 0..60 {
@@ -2925,7 +2841,7 @@ mod tests {
         }
 
         // Sync back
-        sync.sync_from_rapier(&mut flint_world, &physics);
+        sync.sync_from_physics(&mut flint_world, &physics);
 
         // Check the transform was updated (ball should have fallen)
         let transform = flint_world.get_transform(id).unwrap();
@@ -2949,7 +2865,7 @@ mod tests {
 
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
-        sync.sync_to_rapier(&world, &mut physics);
+        sync.sync_to_physics(&world, &mut physics);
 
         let body = physics.get_rigid_body(sync.body_map[&child]).unwrap();
         let t = body.translation();
@@ -2961,7 +2877,7 @@ mod tests {
         for _ in 0..30 {
             physics.step(1.0 / 60.0);
         }
-        sync.sync_from_rapier(&mut world, &physics);
+        sync.sync_from_physics(&mut world, &physics);
 
         let local = world.get_transform(child).unwrap();
         assert!(local.position.x.abs() < 1e-4, "local x stays 0: {local:?}");
@@ -2988,7 +2904,7 @@ mod tests {
 
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
-        sync.sync_to_rapier(&world, &mut physics);
+        sync.sync_to_physics(&world, &mut physics);
         let t = *physics
             .get_rigid_body(sync.body_map[&child])
             .unwrap()
@@ -3001,7 +2917,7 @@ mod tests {
         for _ in 0..30 {
             physics.step(1.0 / 60.0);
         }
-        sync.sync_from_rapier(&mut world, &physics);
+        sync.sync_from_physics(&mut world, &physics);
 
         let local = world.get_transform(child).unwrap();
         assert!(local.position.x.abs() < 1e-4, "local x stays 0: {local:?}");
@@ -3036,7 +2952,7 @@ mod tests {
 
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
-        sync.sync_to_rapier(&world, &mut physics);
+        sync.sync_to_physics(&world, &mut physics);
         sync.update_kinematic_bodies(&world, &mut physics, 0, 1.0);
         physics.step(1.0 / 60.0);
 
@@ -3067,7 +2983,7 @@ mod tests {
 
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
-        sync.sync_to_rapier(&world, &mut physics);
+        sync.sync_to_physics(&world, &mut physics);
         let col = physics.collider_set.get(sync.collider_map[&id]).unwrap();
         assert!(col.shape().as_cylinder().is_some());
         let pos = col.position();

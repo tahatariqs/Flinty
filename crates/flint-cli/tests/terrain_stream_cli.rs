@@ -271,7 +271,7 @@ fn a_held_point_a_kilometre_from_the_camera_has_ground_a_body_stands_on() {
 /// #2269: Hold again at 240 frames a second, where frames come between
 /// physics' 60 steps a second as in a free-running `flint play`. The far
 /// tile is said ready at 0.0083 s, before the first step, and the ray in
-/// that frame meets its ground: physics brings Rapier's query pipeline up
+/// that frame meets its ground: physics brings its queries up
 /// to a collider made between steps (the tile's heightfield, put in at
 /// the frame before's `Stage::Scripts`). Measured (2026-12-15): 60.000 m
 /// down at 240 and 144 fps; before #2269 the ray met nothing (-1) at both,

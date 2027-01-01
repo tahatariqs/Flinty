@@ -564,13 +564,12 @@ fn crates_of_one_model_and_scale_share_one_shape() {
         ids.push(id);
     }
     sys.initialize(&mut world).unwrap();
-    let shape_ptr = |id: &EntityId| {
+    let shape = |id: &EntityId| {
         let h = sys.sync.collider_map[id];
-        let shape = sys.physics_world.collider_set[h].shared_shape();
-        Arc::as_ptr(&shape.0) as *const () as usize
+        sys.physics_world.collider_set[h].shared_shape()
     };
-    assert_eq!(shape_ptr(&ids[0]), shape_ptr(&ids[1]));
-    assert_eq!(shape_ptr(&ids[1]), shape_ptr(&ids[2]));
+    assert!(shape(&ids[0]).same_as(shape(&ids[1])));
+    assert!(shape(&ids[1]).same_as(shape(&ids[2])));
 }
 
 // ----------------------------------------------------------------------

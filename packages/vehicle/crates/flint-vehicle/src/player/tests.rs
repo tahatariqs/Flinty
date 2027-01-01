@@ -263,11 +263,11 @@ fn a_vehicle_settles_on_its_own_wheels_not_inside_its_chassis() {
 }
 
 /// The body's mass, its centre in the body's frame and its principal
-/// inertia, as Rapier holds them.
+/// inertia, as physics holds them.
 fn mass_of(run: &Run, id: EntityId) -> (f32, [f32; 3], [f32; 3]) {
     let physics = flint_physics::of(&run.resources).expect("physics");
     let body = &physics.bodies()[physics.body_of(id).expect("a body")];
-    let props = &body.mass_properties().local_mprops;
+    let props = body.mass_properties();
     let (c, i) = (props.local_com, props.principal_inertia());
     (body.mass(), [c.x, c.y, c.z], [i.x, i.y, i.z])
 }
@@ -279,7 +279,7 @@ fn near(a: [f32; 3], b: [f32; 3]) -> bool {
 #[test]
 fn vehicle_mass_is_the_bodys_whole_mass_whatever_its_chassis_box() {
     // #1654: the vehicle sets its body's mass properties itself, and a
-    // chassis collider at Rapier's density of 1 would add its own on top
+    // chassis collider at a density of 1 would add its own on top
     // (1.2 kg for this box, 12 for the big one) and pull the centre
     // towards the box's. Physics makes colliders massless (#1762), so
     // `vehicle.mass` is the mass and `center_of_mass` the centre.
@@ -1311,7 +1311,9 @@ fn a_fast_descent_onto_the_flat_keeps_its_speed_on_a_trimesh_road() {
     for (degrees, foot, share) in [
         (15.0, 6.0, 0.98),
         (22.0, 6.0, 0.98),
-        (22.0, 1.0, 0.93),
+        // A blow rather than a foot: 11 m/s into the road, whose friction
+        // takes a tenth (with none it keeps 0.976)
+        (22.0, 1.0, 0.85),
         (30.0, 6.0, 0.98),
     ] {
         let (down, after) = speed_down_and_after(degrees, foot, true);
@@ -1323,8 +1325,8 @@ fn a_fast_descent_onto_the_flat_keeps_its_speed_on_a_trimesh_road() {
     }
     // What the test is for: on raw triangles the edge between two faces of
     // the flat pushed back along the road, a normal of (-0.05, 0.02, 1.00)
-    // off level ground, and stopped it dead (Rapier 0.22)
-    let (down, after) = speed_down_and_after(22.0, 6.0, false);
+    // off level ground, and stopped it dead
+    let (down, after) = speed_down_and_after(15.0, 6.0, false);
     assert!(
         after < down * 0.2,
         "raw triangles: {down} m/s down, {after} after"

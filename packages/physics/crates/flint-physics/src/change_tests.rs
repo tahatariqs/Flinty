@@ -5,7 +5,6 @@
 use super::*;
 use crate::components;
 use crate::sync::ColliderRereads;
-use flint_core::components as comp;
 use flint_runtime::EventBus;
 
 fn spawn(world: &mut FlintWorld, name: &str, text: &str) -> EntityId {
@@ -306,7 +305,7 @@ fn a_scaled_mesh_collider_is_remade_from_the_cache() {
     // `a` grown to `b`'s scale takes `b`'s hull, the same one
     set(&mut world, a, "transform", "scale", "[2, 2, 2]");
     steps(&mut sys, &mut world, 1);
-    assert!(Arc::ptr_eq(&shape_of(&sys, a).0, &shape_of(&sys, b).0));
+    assert!(shape_of(&sys, a).same_as(&shape_of(&sys, b)));
     let aabb = shape_of(&sys, a).compute_local_aabb();
     assert!((aabb.maxs.x - 1.0).abs() < 1e-5, "{aabb:?}");
 }

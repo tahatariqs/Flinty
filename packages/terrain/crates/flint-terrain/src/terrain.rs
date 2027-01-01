@@ -351,7 +351,7 @@ impl Terrain {
     }
 
     /// Export all terrain geometry as a single trimesh for physics.
-    /// Returns (vertices, triangle_indices) suitable for Rapier's TriMesh collider.
+    /// Returns (vertices, triangle_indices) suitable for a mesh collider.
     pub fn trimesh_data(&self) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
         let total_verts: usize = self.chunks.iter().map(|c| c.positions.len()).sum();
         let total_tris: usize = self.chunks.iter().map(|c| c.indices.len() / 3).sum();

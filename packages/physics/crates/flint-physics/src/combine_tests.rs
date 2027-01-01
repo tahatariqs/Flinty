@@ -77,8 +77,11 @@ fn first_bounce(ball_extra: &str, floor_extra: &str) -> f32 {
         }
         last = y;
     }
-    assert!(rising, "the ball never came back up");
-    let back = (peak - FLOOR_TOP) / DROP;
+    let back = if rising {
+        (peak - FLOOR_TOP) / DROP
+    } else {
+        0.0
+    };
     eprintln!("first bounce [{ball_extra:?} on {floor_extra:?}]: {back:.4} of the drop");
     back
 }

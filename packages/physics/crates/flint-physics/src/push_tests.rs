@@ -52,8 +52,8 @@ fn position(world: &FlintWorld, id: EntityId) -> [f32; 3] {
 /// The issue's case: a ball spawned after the scene started and given a
 /// velocity before its first step (its body is made at that step's
 /// sync-in, then pushed) flies on the integrator's parabola. Horizontally
-/// it is exactly `v t`; vertically Rapier's semi-implicit step is the
-/// parabola launched at `vy - g dt / 2`.
+/// it is exactly `v t`; vertically a step of four sub-steps, each velocity
+/// first, is the parabola launched at `vy - g dt / 8`.
 #[test]
 fn a_ball_spawned_and_thrown_before_its_first_step_flies_ballistically() {
     let mut world = FlintWorld::new();
@@ -65,7 +65,7 @@ fn a_ball_spawned_and_thrown_before_its_first_step_flies_ballistically() {
 
     steps(&mut sys, &mut world, 60);
     let t = 1.0;
-    let vy = 4.0 - G * DT as f32 / 2.0;
+    let vy = 4.0 - G * DT as f32 / 8.0;
     let expected = [3.0 * t, 10.0 + vy * t - G * t * t / 2.0, -t];
     let at = position(&world, id);
     assert!(
@@ -96,7 +96,7 @@ fn a_falling_bodys_velocity_reads_g_t() {
 }
 
 /// An impulse changes the velocity by the impulse over the body's mass
-/// (Rapier's, whatever `rigidbody.mass` says, #1762), and a turning
+/// (`rigidbody.mass`, whatever its collider's size, #1762), and a turning
 /// impulse spins it; `set_angular_velocity`'s source sets a spin outright.
 #[test]
 fn an_impulse_changes_velocity_by_impulse_over_mass() {

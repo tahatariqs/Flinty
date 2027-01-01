@@ -1,7 +1,7 @@
 # A craft that flies with six degrees of freedom (#2346): the entity's
 # dynamic `rigidbody` and `collider` are its body, and the flight package
 # sets the body's velocity and spin once a fixed physics step, before
-# Rapier's step integrates them. Rapier keeps it out of the walls (the
+# physics' step integrates them. The solver keeps it out of the walls (the
 # package turns CCD on), and physics draws it between steps.
 #
 # Give its rigidbody `gravity_scale = 0` for a craft that holds its line (a

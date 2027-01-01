@@ -204,7 +204,7 @@ fn damping_written_mid_flight_slows_a_body_from_the_next_step() {
     let b = body(&sys, id);
     assert_eq!(b.linear_damping(), 2.0);
     assert_eq!(b.angular_damping(), 3.0);
-    // Rapier damps v / (1 + c dt) a step: 4 / (1 + 2/60)^60 = 0.56
+    // Damped v / (1 + c dt) a sub-step: 4 / (1 + 2/60)^60 = 0.56
     let v = b.linvel().x;
     assert!((v - 0.56).abs() < 0.02, "a second at damping 2: {v}");
 }
@@ -238,10 +238,7 @@ fn a_mass_written_later_is_the_bodys_whole_mass() {
         body(&sys, free).mass()
     );
     // In the box's shape still: I = m (1 + 1) / 12 about each axis
-    let inertia = body(&sys, id)
-        .mass_properties()
-        .local_mprops
-        .principal_inertia();
+    let inertia = body(&sys, id).mass_properties().principal_inertia();
     assert!((inertia.x - 25.0 / 6.0).abs() < 1e-2, "{inertia:?}");
 }
 
@@ -253,9 +250,9 @@ fn a_2d_body_frozen_and_let_go_still_turns_about_z_only() {
     let id = spawn(&mut world, "crate", &crate_at(0.0, "mode_2d = true\n"));
     sys.initialize(&mut world).unwrap();
     steps(&mut sys, &mut world, 5);
-    let locked = |sys: &PhysicsSystem| body(sys, id).locked_axes();
+    let locked = |sys: &PhysicsSystem| body(sys, id).enabled_rotations().map(|free| !free);
     let dynamic_locks = locked(&sys);
-    assert!(dynamic_locks.contains(LockedAxes::ROTATION_LOCKED_X));
+    assert_eq!(dynamic_locks, [true, true, false]);
 
     set(&mut world, id, "rigidbody", "body_type", "\"kinematic\"");
     steps(&mut sys, &mut world, 5);
@@ -331,8 +328,8 @@ fn restitution_and_its_rule_written_later_are_set() {
     steps(&mut sys, &mut world, 1);
     let c = &sys.physics_world.collider_set[sys.sync.collider_map[&id]];
     assert_eq!(c.restitution(), 0.8);
-    assert_eq!(c.restitution_combine_rule(), CoefficientCombineRule::Max);
-    assert_eq!(c.friction_combine_rule(), CoefficientCombineRule::Min);
+    assert_eq!(c.restitution_combine_rule(), CombineRule::Max);
+    assert_eq!(c.friction_combine_rule(), CombineRule::Min);
     assert_eq!(c.friction(), 0.5, "unsaid friction stays the default");
 }
 
@@ -400,7 +397,7 @@ fn a_package_s_own_damping_stays_until_the_field_is_written() {
 }
 
 // ----------------------------------------------------------------------
-// #2347: an entity a script despawns takes its body out of Rapier at the
+// #2347: an entity a script despawns takes its body out of the world at the
 // next step, with no host told
 // ----------------------------------------------------------------------
 

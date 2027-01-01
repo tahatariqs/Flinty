@@ -329,6 +329,7 @@ impl FlintWorld {
         record.writes = self.written.note(id);
         Some(ComponentsMut::new(
             id,
+            record.writes,
             &mut record.components,
             &mut self.component_index,
         ))

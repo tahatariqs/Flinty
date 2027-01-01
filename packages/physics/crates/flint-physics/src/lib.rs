@@ -1,15 +1,15 @@
-//! Flint Physics - Rapier 3D integration
+//! Flint Physics: bodies, colliders and joints over Box3D (ADR 0147)
 //!
 //! Provides physics simulation for the Flint engine:
-//! - `PhysicsWorld` — wraps Rapier pipeline, body/collider sets
-//! - `PhysicsSync` — bridges Flint's dynamic TOML components with Rapier bodies
+//! - `PhysicsWorld`: the bodies, colliders and joints, and the solver that steps them
+//! - `PhysicsSync`: bridges Flint's dynamic TOML components with them
+//! - `engine`: what Flint writes physics with, and what carries it into Box3D
 //! - `PhysicsSystem` — the fixed-step simulation the player steps; its contacts go
 //!   into the caller's `EventBus`
 
 mod between;
 #[cfg(test)]
 mod between_tests;
-mod broad;
 #[cfg(test)]
 mod catch_up_tests;
 /// The names of physics' components (#1688), the one spelling its readers
@@ -26,6 +26,7 @@ pub mod components {
 }
 mod contact;
 pub mod debug_view;
+pub mod engine;
 pub mod gravity;
 pub mod layers;
 pub mod nav;
@@ -61,6 +62,8 @@ mod joint_tests;
 #[cfg(test)]
 mod layer_tests;
 #[cfg(test)]
+mod load_tests;
+#[cfg(test)]
 mod mass_tests;
 #[cfg(test)]
 mod mesh_edge_tests;
@@ -79,6 +82,9 @@ mod still_tests;
 #[cfg(test)]
 mod touch_tests;
 
+use engine::control::{CharacterLength, KinematicCharacterController};
+use engine::prelude::*;
+use engine::solver::CollisionEvent;
 use flint_core::resources::Resources;
 use flint_core::{EntityId, Result};
 use flint_ecs::FlintWorld;
@@ -87,17 +93,11 @@ pub use layers::{CollisionLayers, LayerError, LayerMask};
 pub use nav::{NavGrid, NavSettings, NavStats};
 pub use push::Push;
 pub use query::QueryOptions;
-use rapier3d::control::{CharacterLength, KinematicCharacterController};
-use rapier3d::prelude::*;
 use std::sync::Arc;
 use sync::PhysicsSync;
 use world::PhysicsWorld;
 
 pub use contact::BodyContact;
-
-/// Rapier, as this crate builds it, so a package reaches the same version
-/// (ADR 0137 section 3a; `flint_package::physics::rapier` until #1616).
-pub use rapier3d as rapier;
 
 /// Physics' state in the run's resources (ADR 0138 decision 1, #1616):
 /// what a package that requires physics reads at any stage, and what the
@@ -111,12 +111,12 @@ pub fn of_mut(resources: &mut Resources) -> Option<&mut PhysicsSystem> {
     resources.get_mut::<PhysicsSystem>()
 }
 
-/// Rapier's sets, lent at once by [`PhysicsSystem::rapier_mut`]: the
-/// bodies to change, beside the colliders and the queries to read.
-pub struct RapierSets<'a> {
+/// The bodies to change, beside the colliders and the queries to read, lent
+/// at once by [`PhysicsSystem::parts_mut`].
+pub struct PhysicsParts<'a> {
     pub bodies: &'a mut RigidBodySet,
     pub colliders: &'a ColliderSet,
-    pub queries: &'a QueryPipeline,
+    pub queries: Queries<'a>,
 }
 
 /// The triangles of a `mesh` or `convex` collider, in the entity's own
@@ -215,10 +215,7 @@ pub struct PhysicsSystem {
     frame_span: f32,
     /// What scripts asked of bodies' motion since the last step (#1761)
     pushes: push::Pushes,
-    /// Contacts the last step began, published after the next step's
-    /// solve has met them (#1772, [`contact`])
-    starting: Vec<contact::Starting>,
-    /// The last step's time in Rapier and the steps taken since the scene
+    /// The last step's time in Box3D and the steps taken since the scene
     /// came up, for the F3 Physics panel (#1770)
     last_step_ms: Option<f32>,
     steps_taken: u64,
@@ -245,7 +242,6 @@ impl PhysicsSystem {
             step_in_frame: 0,
             frame_span: 1.0,
             pushes: push::Pushes::default(),
-            starting: Vec::new(),
             last_step_ms: None,
             steps_taken: 0,
             between: between::BetweenSteps::default(),
@@ -362,12 +358,12 @@ impl PhysicsSystem {
         self.sync.entity_of(handle)
     }
 
-    /// An entity's Rapier body, once a step's sync-in has made it.
+    /// An entity's body, once a step's sync-in has made it.
     pub fn body_of(&self, entity_id: EntityId) -> Option<RigidBodyHandle> {
         self.sync.get_body_handle(entity_id)
     }
 
-    /// An entity's Rapier collider, once a step's sync-in has made it.
+    /// An entity's collider, once a step's sync-in has made it.
     pub fn collider_of(&self, entity_id: EntityId) -> Option<ColliderHandle> {
         self.sync.collider_map.get(&entity_id).copied()
     }
@@ -389,11 +385,7 @@ impl PhysicsSystem {
             return;
         }
         self.physics_world.gravity = gravity;
-        for (_, body) in self.physics_world.rigid_body_set.iter_mut() {
-            if body.is_dynamic() {
-                body.wake_up(true);
-            }
-        }
+        self.physics_world.rigid_body_set.wake_all();
     }
 
     /// A kinematic body its controller moves itself (first-person's player,
@@ -415,39 +407,39 @@ impl PhysicsSystem {
         self.sync.draw_themselves.insert(entity_id);
     }
 
-    /// Rapier's bodies, to read.
+    /// The bodies, to read.
     pub fn bodies(&self) -> &RigidBodySet {
         &self.physics_world.rigid_body_set
     }
 
-    /// Rapier's bodies, to push (a force, an impulse, a velocity). Inside a
+    /// The bodies, to push (a force, an impulse, a velocity). Inside a
     /// fixed step's hook, what is applied here is integrated by that step
     /// ([`fixed_update_with`](Self::fixed_update_with)).
     pub fn bodies_mut(&mut self) -> &mut RigidBodySet {
         &mut self.physics_world.rigid_body_set
     }
 
-    /// Rapier's colliders.
+    /// The colliders, to read.
     pub fn colliders(&self) -> &ColliderSet {
         &self.physics_world.collider_set
     }
 
-    /// Rapier's query pipeline (rays, shape casts): as of the last step,
-    /// and of the colliders added since by whatever caught it up
+    /// Rays and shape casts: against the colliders as of the last step,
+    /// and those added since by whatever caught them up
     /// ([`catch_up_queries`](Self::catch_up_queries), #2269).
-    pub fn queries(&self) -> &QueryPipeline {
-        &self.physics_world.query_pipeline
+    pub fn queries(&self) -> Queries<'_> {
+        self.physics_world.queries()
     }
 
     /// The bodies to change beside the colliders and the queries to cast
-    /// against, at once: what Rapier's `DynamicRayCastVehicleController::
-    /// update_vehicle` takes (ADR 0137 section 3a).
-    pub fn rapier_mut(&mut self) -> RapierSets<'_> {
+    /// against, at once: what a vehicle's wheels are cast and pushed with
+    /// (ADR 0137 section 3a).
+    pub fn parts_mut(&mut self) -> PhysicsParts<'_> {
         let w = &mut self.physics_world;
-        RapierSets {
+        PhysicsParts {
             bodies: &mut w.rigid_body_set,
             colliders: &w.collider_set,
-            queries: &w.query_pipeline,
+            queries: w.solver.queries(),
         }
     }
 
@@ -494,7 +486,8 @@ impl PhysicsSystem {
         })
     }
 
-    /// Collision-corrected kinematic character movement using Rapier's shape-sweep.
+    /// Collision-corrected kinematic character movement: its collider's shape
+    /// swept through the world ([`engine::control`]).
     /// Scripts pass the desired movement delta; the engine resolves collisions and
     /// returns the corrected absolute position plus grounded status.
     /// It meets what its own collider meets (`collider.layer` and `mask`).
@@ -548,11 +541,11 @@ impl PhysicsSystem {
             dt,
             &self.physics_world.rigid_body_set,
             &self.physics_world.collider_set,
-            &self.physics_world.query_pipeline,
+            self.physics_world.queries(),
             shape,
             &position,
             desired,
-            QueryFilter::default()
+            QueryFilter::new()
                 .exclude_rigid_body(body_handle)
                 .exclude_sensors()
                 .groups(groups),
@@ -577,9 +570,9 @@ impl PhysicsSystem {
         self.sync.joint_position(entity_id, &self.physics_world)
     }
 
-    /// Number of live impulse joints (diagnostics)
+    /// Number of live joints (diagnostics)
     pub fn joint_count(&self) -> usize {
-        self.physics_world.impulse_joint_count()
+        self.physics_world.joint_count()
     }
 
     /// Query an entity's collider shape dimensions.
@@ -639,20 +632,17 @@ impl PhysicsSystem {
 
     /// Query all entities whose colliders overlap an axis-aligned rectangle in the XY plane.
     pub fn overlap_rect(&self, x: f32, y: f32, w: f32, h: f32) -> Vec<EntityId> {
-        let shape = rapier3d::prelude::Cuboid::new(vector![w * 0.5, h * 0.5, 1000.0]);
-        let shape_pos = Isometry::translation(x + w * 0.5, y + h * 0.5, 0.0);
+        let shape = Cuboid::new(vector![w * 0.5, h * 0.5, 1000.0]).into();
+        let at = Isometry::translation(x + w * 0.5, y + h * 0.5, 0.0);
 
         let mut result = Vec::new();
-        self.physics_world.query_pipeline.intersections_with_shape(
-            &self.physics_world.rigid_body_set,
+        self.physics_world.queries().intersections_with_shape(
             &self.physics_world.collider_set,
-            &shape_pos,
+            &at,
             &shape,
-            QueryFilter::default(),
+            QueryFilter::new(),
             |handle| {
-                if let Some(eid) = self.sync.entity_of(handle) {
-                    result.push(eid);
-                }
+                result.extend(self.sync.entity_of(handle));
                 true // continue searching
             },
         );
@@ -744,19 +734,19 @@ impl PhysicsSystem {
         Some([vel.x, vel.y, vel.z])
     }
 
-    /// Sync specific new entities to Rapier (for chunk loading).
+    /// Make the bodies of new entities (for chunk loading).
     pub fn sync_new_entities(&mut self, world: &mut FlintWorld, _entity_ids: &[EntityId]) {
-        // sync_to_rapier already skips already-synced entities, so we can just re-run it
-        self.sync.sync_to_rapier(world, &mut self.physics_world);
+        // sync_to_physics already skips already-synced entities, so we can just re-run it
+        self.sync.sync_to_physics(world, &mut self.physics_world);
         // A chunk's ground is under a ray before the next step (#2269)
         self.physics_world.catch_up_queries();
     }
 
-    /// Bring the query pipeline up to the colliders added, reshaped and
-    /// removed since the last step (#2269), so a ray before the next step
-    /// meets them: Rapier updates it only inside a step. The subsystem
+    /// Bring the queries up to the colliders added, reshaped and removed
+    /// since the last step (#2269), so a ray before the next step meets
+    /// them: otherwise only a step brings them up. The subsystem
     /// calls it after the frame's surfaces and meshes come in, a scene's
-    /// entry and a chunk's load do too. Nothing changed: two length
+    /// entry and a chunk's load do too. Nothing changed: a few length
     /// checks. Returns whether it did anything.
     pub fn catch_up_queries(&mut self) -> bool {
         self.physics_world.catch_up_queries()
@@ -764,13 +754,13 @@ impl PhysicsSystem {
 
     /// Remove a single entity from the physics world (for chunk unloading).
     pub fn remove_entity(&mut self, entity_id: EntityId) {
-        // Remove rigid body (which also removes attached colliders and joints in Rapier)
+        // Remove rigid body (which also removes its colliders and joints)
         if let Some(body_handle) = self.sync.body_map.remove(&entity_id) {
             self.sync
                 .forget_joints_of_body(body_handle, &self.physics_world);
             self.physics_world.remove_rigid_body(body_handle);
         } else if let Some(joint_handle) = self.sync.joint_map.remove(&entity_id) {
-            self.physics_world.remove_impulse_joint(joint_handle);
+            self.physics_world.remove_joint(joint_handle);
             self.sync.joint_cache.remove(&entity_id);
         }
         // Remove standalone collider if any (one on the body went with it;
@@ -779,7 +769,6 @@ impl PhysicsSystem {
             self.physics_world.remove_collider(collider_handle);
         }
         self.sync.meshes.remove(&entity_id);
-        self.between.forget(entity_id);
         self.held.remove(&entity_id);
         self.sync.carried.remove(&entity_id);
         self.sync.bodies_seen.remove(&entity_id);
@@ -798,7 +787,6 @@ impl PhysicsSystem {
         self.physics_world = PhysicsWorld::new();
         self.sync.clear();
         self.pushes.clear();
-        self.starting.clear();
         self.last_step_ms = None;
         self.steps_taken = 0;
         self.between.clear();
@@ -857,7 +845,7 @@ impl PhysicsSystem {
     pub fn register_static_heightfield_shape(
         &mut self,
         entity_id: EntityId,
-        shape: rapier3d::prelude::SharedShape,
+        shape: SharedShape,
         size: [f32; 2],
         origin: [f32; 3],
         friction: f32,
@@ -899,7 +887,7 @@ impl PhysicsSystem {
     pub fn initialize(&mut self, world: &mut FlintWorld) -> Result<()> {
         flint_core::scope!("physics::initialize");
         // Initial sync of all entities with physics components, then joints
-        self.sync.sync_to_rapier(world, &mut self.physics_world);
+        self.sync.sync_to_physics(world, &mut self.physics_world);
         self.sync.sync_joints(world, &mut self.physics_world);
         // A ray in the first frame's scripts meets the scene, before any
         // step has run (#2269)
@@ -923,9 +911,9 @@ impl PhysicsSystem {
 
     /// [`fixed_update`](Self::fixed_update) with `between` run inside the
     /// step, after the sync-in (new bodies have their handles, kinematic
-    /// poses and joint targets are in) and before Rapier's step, which
-    /// integrates what it applied (ADR 0137 section 3a, #1551). Rapier's
-    /// query pipeline still shows the last step's colliders there (and any
+    /// poses and joint targets are in) and before Box3D's step, which
+    /// integrates what it applied (ADR 0137 section 3a, #1551). The
+    /// queries still show the last step's colliders there (and any
     /// caught up since, #2269), not this sync's new bodies, which is
     /// what a raycast vehicle casts its wheels against. `between` is lent
     /// the system, the world and the bus.
@@ -979,8 +967,8 @@ impl PhysicsSystem {
             for id in self.sync.despawned(world) {
                 self.remove_entity(id);
             }
-            // Sync any new entities to Rapier, then any joints whose bodies now exist
-            self.sync.sync_to_rapier(world, &mut self.physics_world);
+            // Make any new entities' bodies, then any joints whose bodies now exist
+            self.sync.sync_to_physics(world, &mut self.physics_world);
             self.sync.sync_joints(world, &mut self.physics_world);
 
             // Body types, masses, dampings and gravity scales a script
@@ -1001,7 +989,7 @@ impl PhysicsSystem {
             // and scales a script changed (#1221)
             self.sync.update_colliders(world, &mut self.physics_world);
 
-            // Push script-written joint targets / limits into Rapier
+            // Push script-written joint targets / limits onto the joints
             self.sync
                 .update_joint_targets(world, &mut self.physics_world);
 
@@ -1014,23 +1002,10 @@ impl PhysicsSystem {
         }
     }
 
-    /// A step's second half: Rapier's step, this step's collisions and
+    /// A step's second half: Box3D's step, this step's collisions and
     /// triggers onto `events`, then dynamic poses back to the world
     /// (`StepStage::Integrate`, #1617).
     pub fn step_and_publish(&mut self, world: &mut FlintWorld, dt: f64, events: &mut EventBus) {
-        // The contacts the last step began are measured by this step's
-        // solve (#1772)
-        let collector = &self.physics_world.event_handler;
-        if !self.starting.is_empty() {
-            collector.expect(self.starting.iter().map(|s| (s.h1, s.h2)));
-        }
-
-        // Where the dynamic bodies begin the step, after every move made by
-        // hand before it (a `vehicle_place`, a push): the frame draws them
-        // between this and where the step leaves them (#1683)
-        self.between
-            .note_step_start(&self.sync, &self.physics_world);
-
         // Step physics
         {
             flint_core::scope!("physics::step", self.physics_world.rigid_body_set.len());
@@ -1040,85 +1015,40 @@ impl PhysicsSystem {
             self.steps_taken += 1;
         }
 
-        // Those contacts, where and how hard from the solve's impulses
-        if !self.starting.is_empty() {
-            let met = self.physics_world.event_handler.take();
-            for (start, met) in std::mem::take(&mut self.starting).into_iter().zip(met) {
-                events.push(GameEvent::CollisionStarted {
-                    entity_a: start.entity_a,
-                    entity_b: start.entity_b,
-                    contact: met.or(start.predicted),
-                });
-            }
-        }
-
         // This step's collisions and triggers, onto the caller's bus
         for event in self.physics_world.drain_collision_events() {
-            match event {
-                rapier3d::prelude::CollisionEvent::Started(h1, h2, flags) => {
-                    // Map collider handles back to entity IDs
-                    let e1 = self.sync.entity_of(h1);
-                    let e2 = self.sync.entity_of(h2);
-                    if let (Some(a), Some(b)) = (e1, e2) {
-                        if flags.contains(CollisionEventFlags::SENSOR) {
-                            // Determine which is the sensor (trigger) and which is the entity
-                            let a_is_sensor = self
-                                .physics_world
-                                .collider_set
-                                .get(h1)
-                                .map(|c| c.is_sensor())
-                                .unwrap_or(false);
-                            let (trigger, entity) = if a_is_sensor { (a, b) } else { (b, a) };
-                            events.push(GameEvent::TriggerEntered { entity, trigger });
-                        } else {
-                            // Raised by the collision pass that ends the
-                            // step, before any solve has pushed the two
-                            // apart: published after the next step's
-                            // (#1772)
-                            let world = &self.physics_world;
-                            let predicted = world
-                                .narrow_phase
-                                .contact_pair(h1, h2)
-                                .and_then(|pair| contact::measure(pair, &world.collider_set, h1));
-                            self.starting.push(contact::Starting {
-                                h1,
-                                h2,
-                                entity_a: a,
-                                entity_b: b,
-                                predicted,
-                            });
-                        }
-                    }
+            let of = |h| self.sync.entity_of(h);
+            // The sensor of a pair comes first
+            let event = match event {
+                CollisionEvent::Started(a, b, contact) => {
+                    of(a).zip(of(b)).map(|(a, b)| GameEvent::CollisionStarted {
+                        entity_a: a,
+                        entity_b: b,
+                        contact,
+                    })
                 }
-                rapier3d::prelude::CollisionEvent::Stopped(h1, h2, flags) => {
-                    let e1 = self.sync.entity_of(h1);
-                    let e2 = self.sync.entity_of(h2);
-                    if let (Some(a), Some(b)) = (e1, e2) {
-                        if flags.contains(CollisionEventFlags::SENSOR) {
-                            let a_is_sensor = self
-                                .physics_world
-                                .collider_set
-                                .get(h1)
-                                .map(|c| c.is_sensor())
-                                .unwrap_or(false);
-                            let (trigger, entity) = if a_is_sensor { (a, b) } else { (b, a) };
-                            events.push(GameEvent::TriggerExited { entity, trigger });
-                        } else {
-                            events.push(GameEvent::CollisionEnded {
-                                entity_a: a,
-                                entity_b: b,
-                            });
-                        }
-                    }
+                CollisionEvent::Stopped(a, b) => {
+                    of(a).zip(of(b)).map(|(a, b)| GameEvent::CollisionEnded {
+                        entity_a: a,
+                        entity_b: b,
+                    })
                 }
+                CollisionEvent::Entered(sensor, other) => of(sensor)
+                    .zip(of(other))
+                    .map(|(trigger, entity)| GameEvent::TriggerEntered { entity, trigger }),
+                CollisionEvent::Left(sensor, other) => of(sensor)
+                    .zip(of(other))
+                    .map(|(trigger, entity)| GameEvent::TriggerExited { entity, trigger }),
+            };
+            if let Some(event) = event {
+                events.push(event);
             }
         }
 
-        // Sync transforms back from Rapier for dynamic bodies
+        // Sync transforms back for dynamic bodies
         flint_core::scope!("physics::sync_out");
-        self.sync
-            .project_kinematic_joints(&mut self.physics_world, dt as f32);
-        self.sync.sync_from_rapier(world, &self.physics_world);
+        self.sync.project_kinematic_joints(&mut self.physics_world);
+        self.sync.sync_from_physics(world, &self.physics_world);
     }
 
     /// A fixed step for a test that reads no contacts.
@@ -1373,7 +1303,7 @@ mod tests {
 
         let mut physics = PhysicsWorld::new();
         let mut sync = PhysicsSync::new();
-        sync.sync_to_rapier(&world, &mut physics);
+        sync.sync_to_physics(&world, &mut physics);
 
         // Check collider extents match sprite dimensions
         let col_handle = *sync.collider_map.get(&id).unwrap();

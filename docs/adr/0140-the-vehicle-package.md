@@ -492,6 +492,10 @@ These are the vehicle package's own, in #1628's scope:
   in its step, and builds on `flint_physics::rapier`.
 - The chase camera stays in FlintKart's scripts until #1614's player and
   view, and moves in #1631.
+- Since then: Physics is Box3D since [ADR
+  0147](0147-box3d-in-place-of-rapier.md): the raycast wheels are Flint's
+  own port of Rapier's (`player/raycast.rs`), called through
+  `PhysicsSystem::parts_mut()`.
 
 ## Decisions
 

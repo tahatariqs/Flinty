@@ -3,16 +3,12 @@
 //! contact, at no more than `push_force` newtons. Static and kinematic
 //! bodies stay walls.
 //!
-//! Rapier has `solve_character_collision_impulses` for this, but in 0.22
-//! it clears its contacts for each dynamic body it finds near the
-//! character, so of two crates side by side (or a row of dominoes) only
-//! the last it found is pushed. This is the same idea, one contact per
-//! body the sweep met, and a cap on the force, so a heavy body gives way
-//! slowly and a light one at once.
+//! One contact per body the sweep met, so two crates side by side (or a
+//! row of dominoes) are both pushed, and a cap on the force, so a heavy
+//! body gives way slowly and a light one at once.
 
-use flint_physics::rapier::control::CharacterCollision;
-use flint_physics::rapier::parry::query;
-use flint_physics::rapier::prelude::*;
+use flint_physics::engine::control::CharacterCollision;
+use flint_physics::engine::prelude::*;
 use flint_physics::PhysicsSystem;
 
 /// How near the walker's capsule a body's surface counts as touching it,
@@ -38,7 +34,7 @@ pub(crate) struct Push {
 pub(crate) fn push_bodies(
     physics: &mut PhysicsSystem,
     collisions: &[CharacterCollision],
-    shape: &dyn Shape,
+    shape: &Shape,
     at: &Isometry<Real>,
     velocity: Vector<Real>,
     force: Real,
@@ -66,13 +62,11 @@ pub(crate) fn push_bodies(
         if !body.is_dynamic() {
             continue;
         }
-        let Ok(Some(contact)) =
-            query::contact(at, shape, collider.position(), collider.shape(), TOUCH)
-        else {
+        let Some(contact) = contact(at, shape, collider.position(), collider.shape(), TOUCH) else {
             continue;
         };
         // Out of the walker, into the body
-        let normal = *contact.normal1;
+        let normal = contact.normal1;
         let closing = velocity.dot(&normal) - body.velocity_at_point(&contact.point2).dot(&normal);
         if closing <= 0.0 {
             continue;

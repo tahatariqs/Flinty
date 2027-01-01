@@ -467,6 +467,10 @@ control row (`scripts/perf-compare.py`), as #1549's risk table asks.
 - The test that holds 2a's gate (#1560) greps `crates/flint-player/src` and
   `crates/flint-cli/src` for package names. It does not grep the generated
   blocks in their `Cargo.toml` files, which name every package by design.
+- Since then: Physics is Box3D since [ADR
+  0147](0147-box3d-in-place-of-rapier.md): where this says Rapier's step,
+  read the engine's, and `flint_physics::engine` for the re-exported
+  `rapier`.
 
 ## As built: the launcher (#1552)
 

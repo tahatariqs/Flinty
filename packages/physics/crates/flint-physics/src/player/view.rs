@@ -22,7 +22,7 @@ pub const VIEW: &str = "physics";
 /// What the view shows, for the flag's list.
 pub const DOES: &str = "every collider, joint and contact";
 
-/// A still's one step, in seconds: long enough for Rapier's narrow phase,
+/// A still's one step, in seconds: long enough for contacts to be found,
 /// too short for anything to move.
 const STILL_STEP: f32 = 1.0e-6;
 
@@ -85,8 +85,8 @@ fn build_still(cx: &mut ViewCx) {
     if let Err(e) = physics.initialize(cx.world) {
         tracing::warn!("physics view: {e:#}");
     }
-    // One step in Rapier alone, a microsecond long: the narrow phase finds
-    // the contacts of bodies at rest, nothing moves a hair, and the
+    // One step of the simulation alone, a microsecond long: it finds the
+    // contacts of bodies at rest, nothing moves a hair, and the
     // world's poses are never written
     physics.physics_world.step(STILL_STEP);
     cx.resources.insert(made);

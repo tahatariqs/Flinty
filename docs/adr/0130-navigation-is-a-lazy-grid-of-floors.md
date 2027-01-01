@@ -110,6 +110,8 @@ Nobody needs crowds yet, and nothing needs off-mesh links (jumps, ladders).
 - `NavGrid` is in `flint-physics` and reads its private sets; a second
   user (an editor overlay drawing the floors) would go through the same
   crate.
+- Since then: The floors are read through Flint's own queries over Box3D
+  since [ADR 0147](0147-box3d-in-place-of-rapier.md), by the same casts.
 
 ## Measured
 

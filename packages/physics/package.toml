@@ -1,8 +1,8 @@
-# Physics (ADR 0138, #1617, epic #1611): Rapier 3D bodies, colliders and
+# Physics (ADR 0138, #1617, epic #1611): bodies, colliders and
 # joints on the fixed step, and the scripts' rays, pushes, velocities and
 # paths.
 # A standard package: on unless a game writes `physics = false`, and then
-# its player and CLI link neither flint-physics nor Rapier.
+# its player and CLI link neither flint-physics nor Box3D.
 #
 # Its crate is in this folder: crates/flint-physics, whose `player` feature
 # (`flint_physics::player::PACKAGE`, named by `[rust]` below) is its share
@@ -16,9 +16,9 @@
 
 [package]
 name = "physics"
-version = "0.1.1"
+version = "0.2.0"
 tier = "standard"
-summary = "Rapier bodies, colliders and joints on the fixed step; rays, pushes, velocities and paths for scripts"
+summary = "Box3D bodies, colliders and joints on the fixed step; rays, pushes, velocities and paths for scripts"
 engine = ">=0.1, <0.3"
 
 [build]

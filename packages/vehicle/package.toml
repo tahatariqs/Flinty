@@ -1,4 +1,4 @@
-# Vehicles (ADR 0140, #1628, epic #1626): a dynamic body on Rapier's
+# Vehicles (ADR 0140, #1628, epic #1626): a dynamic body on
 # raycast wheels, with arcade assists as tuning, driven once a fixed physics
 # step. A feature: off unless a game lists `vehicle = "*"`. The first genre
 # package, and the first written against the public Package API rather than
@@ -15,10 +15,10 @@
 name = "vehicle"
 version = "0.1.1"
 tier = "feature"
-summary = "Raycast-wheel vehicles on a Rapier body, with arcade assists, stepped at the fixed rate"
+summary = "Raycast-wheel vehicles on a physics body, with arcade assists, stepped at the fixed rate"
 engine = ">=0.1, <0.3"
 
-# Its chassis is a Rapier body and its wheels Rapier's raycast wheels
+# Its chassis is a physics body and its wheels raycast wheels (player/raycast.rs)
 # (#1617: physics is a package of its own)
 [requires]
 physics = "*"

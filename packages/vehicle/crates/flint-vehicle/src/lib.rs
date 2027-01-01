@@ -1,5 +1,5 @@
 //! The vehicle package (ADR 0140, #1628, epic #1626): a vehicle is a
-//! dynamic body on Rapier's raycast wheels, with arcade assists as tuning,
+//! dynamic body on raycast wheels, with arcade assists as tuning,
 //! driven once each fixed physics step. The first genre package, and the
 //! first written **against** the public Package API (ADR 0137) rather than
 //! moved onto it: it builds on `flint-package` and the kernel alone.
@@ -16,7 +16,7 @@
 //!   (`vehicle_place`, `vehicle_wheels`, `vehicle_ids`) and the Vehicles
 //!   panel where the player has the debug HUD.
 //!
-//! The handling model itself, Rapier's raycast wheels and the assists, is
+//! The handling model itself, the raycast wheels and the assists, is
 //! [`player::model`]; the measurements that chose it are in ADR 0140.
 
 /// The vehicle's tuning: `schemas/components/vehicle.toml`.

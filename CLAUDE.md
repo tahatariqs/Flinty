@@ -73,7 +73,7 @@ flint-player        Player: game loop, subsystems, egui HUD
   ├── flint-invert, flint-palette-style, flint-contour, flint-kuwahara, flint-display-bloom, flint-reality, flint-watercolor, flint-pencil, flint-ascii, flint-user-styles Styles
   ├── flint-cave     Caves from recipes: SDF, surface nets
   ├── flint-trail    Ribbon trails
-  ├── flint-physics  Rapier, joints
+  ├── flint-physics  Box3D, joints
   ├── flint-runtime  Clock, input, events, states, saves, pads
   ├── flint-viewer   Inspector, gizmos, undo
   ├── flint-widgets  egui widgets, F4's render panel
@@ -108,7 +108,7 @@ Feature notes go in the nearest scoped CLAUDE.md, not in this file. When a ticke
 | `crates/flint-script/CLAUDE.md` | Rhai detail, callbacks, script UI |
 | `crates/flint-core/CLAUDE.md` | vfs, hot reload, shear, project manifest, env switches |
 | `packages/audio/crates/flint-audio/CLAUDE.md` | audio clock, decoding, devices |
-| `packages/physics/crates/flint-physics/CLAUDE.md` | Rapier, joints |
+| `packages/physics/crates/flint-physics/CLAUDE.md` | Box3D, joints |
 | `packages/{animation/crates/flint-animation,rig/crates/flint-rig}/CLAUDE.md` | animator, kinds; skeletons, IK |
 | `packages/{particles/crates/flint-particles,terrain/crates/flint-terrain,grass/crates/flint-grass}/CLAUDE.md` | particles; terrain; grass |
 | `flint-examples/film/CLAUDE.md` | the film: shots, score, editor (flint-examples, #1195) |
@@ -139,7 +139,7 @@ A bullet below that names a feature in a line or two has its full text in one of
 - Runtime crates build for wasm (`bash scripts/wasm-check.sh` before pushing): time through `web-time`, never `Instant::now`
 - `flint-android` is outside `default-members` (a new crate goes in both lists); never `cargo test --workspace` (`scripts/CLAUDE.md`)
 - On Windows `flint` and `flint-player` link an 8 MB stack from `build.rs` (#990): keep a clap `Args` struct to a dozen or so flags
-- Dependency API notes live in their crates' files: wgpu 30, winit 0.30 (render), Rapier 0.22 (physics), Kira 0.11 (audio), Rhai 1.24 (script)
+- Dependency API notes live in their crates' files: wgpu 30, winit 0.30 (render), Box3D (physics), Kira 0.11 (audio), Rhai 1.24 (script)
 - Never allocate GPU buffers or bind groups per entity per frame; a frame is one submission (#139)
 
 ## Documentation Pipeline

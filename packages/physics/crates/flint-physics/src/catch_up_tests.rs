@@ -1,7 +1,6 @@
 //! A collider made between steps meets a ray before the next step (#2269):
-//! Rapier updates its query pipeline only inside a step, so physics
-//! catches it up itself after a streamed tile's ground, a chunk's bodies
-//! or the scene's own come in. Nothing new costs two length checks.
+//! the queries are brought up by a step, and by physics itself after a streamed tile's ground, a chunk's bodies
+//! or the scene's own come in. Nothing new costs a few length checks.
 
 use super::*;
 use flint_runtime::EventBus;
@@ -51,8 +50,8 @@ fn down(physics: &PhysicsSystem, x: f32, z: f32) -> Option<(EntityId, f32)> {
 }
 
 /// The issue's case: a tile's ground registered after the last step (the
-/// frame `terrain_ready` is heard, with no step since). Rapier alone leaves
-/// it out of rays until a step; caught up, the ray meets it where the step
+/// frame `terrain_ready` is heard, with no step since). Left alone it is
+/// out of rays until a step; caught up, the ray meets it where the step
 /// would have put it, to the bit.
 #[test]
 fn ground_made_between_steps_meets_a_ray_before_the_next_step() {
@@ -68,7 +67,7 @@ fn ground_made_between_steps_meets_a_ray_before_the_next_step() {
     assert_eq!(
         down(&physics, 0.0, 0.0),
         None,
-        "Rapier's pipeline holds the new ground back until a step"
+        "the queries hold the new ground back until a step"
     );
     assert!(physics.catch_up_queries(), "something to catch up on");
     let caught = down(&physics, 0.0, 0.0);
@@ -118,7 +117,7 @@ fn with_nothing_new_a_catch_up_does_nothing() {
 }
 
 /// What `refresh_surfaces` does to a rebaked tile, many times over among
-/// many posts: the old ground removed, the new registered (Rapier reuses
+/// many posts: the old ground removed, the new registered (which takes
 /// the freed slot, so the old handle's index is the new one's), posts
 /// taken away beside it. The catch-up takes the removed out before it
 /// refits a leaf they shared, meets only what is there, and the next step

@@ -6,16 +6,16 @@
 //! `flint.toml`, so every scene of a game agrees on them. `default` is
 //! always the first layer: a collider that names none is on it, and meets
 //! every layer, which is what every collider did before layers existed.
-//! Rapier's test is symmetric: two colliders touch only when each one's
+//! The test is symmetric: two colliders touch only when each one's
 //! mask holds the other's layer. A query (a ray) is on every layer and
 //! meets the colliders whose layer is in its mask, whatever their masks.
 
-use rapier3d::prelude::{Group, InteractionGroups};
+use crate::engine::prelude::{Group, InteractionGroups};
 
 /// The layer a collider with no `layer` is on.
 pub use flint_core::collision_layers::DEFAULT_LAYER;
 
-/// Rapier has 32 groups; `default` takes the first.
+/// A collider's layers are 32 bits; `default` takes the first.
 pub const MAX_LAYERS: usize = 32;
 
 /// The layer names a world knows, `default` first, each with its bit.
@@ -53,7 +53,7 @@ impl LayerMask {
     }
 
     pub(crate) fn group(self) -> Group {
-        Group::from_bits_retain(self.0)
+        Group::from_bits(self.0)
     }
 
     /// The filter a query with this mask is: on every layer, meeting the
@@ -72,7 +72,7 @@ pub enum LayerError {
     Twice(String),
     #[error("a layer name is empty")]
     Empty,
-    #[error("{0} layers is more than the {max} Rapier has (`default` is one of them)", max = MAX_LAYERS)]
+    #[error("{0} layers is more than the {max} there is room for (`default` is one of them)", max = MAX_LAYERS)]
     TooMany(usize),
 }
 

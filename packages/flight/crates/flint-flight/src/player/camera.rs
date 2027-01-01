@@ -28,7 +28,7 @@ use super::model::{follow, Quat, V3};
 use crate::{FLIGHT_CAMERA, FLIGHT_CONTROLLER};
 use flint_core::{EntityId, Vec3};
 use flint_ecs::FlintWorld;
-use flint_physics::rapier::prelude::nalgebra::{Rotation3, Unit};
+use flint_physics::engine::prelude::nalgebra::{Rotation3, Unit};
 use flint_runtime::Eye;
 use toml::Value;
 

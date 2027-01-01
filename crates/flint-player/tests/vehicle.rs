@@ -9,7 +9,7 @@
 //! 144 Hz: one step (16.7 ms) of a turn is a few degrees of heading, metres
 //! apart 50 m on. So each change is timed 20 ms before a 1/30 s boundary,
 //! inside the step that boundary's frame runs first, where the first 1/144 s
-//! frame after it runs that same step. What is left is Rapier and the package.
+//! frame after it runs that same step. What is left is physics and the package.
 //!
 //! The tolerance is 0.25 m after 6 s and 85 m of driving, and 1 degree of
 //! heading: ADR 0140 section 8 states 0.1 s a lap for #1629's track, which

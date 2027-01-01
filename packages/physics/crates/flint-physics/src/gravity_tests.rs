@@ -43,14 +43,15 @@ fn first_second(gravity: Option<[f32; 3]>) -> f32 {
 }
 
 /// The issue's done-when: on the Moon a body falls 1.62/2 m in its first
-/// second. Rapier's step is semi-implicit (velocity first), so 60 steps fall
-/// g dt² (1 + 2 + .. + 60) = g x 0.5083, a step's worth more than g / 2;
-/// the ratio to Earth's fall is the ratio of the gravities exactly.
+/// second. A step is four sub-steps, each velocity first, so 240 of them
+/// fall g h² (1 + 2 + .. + 240) = g x 0.5021, half a sub-step's worth more
+/// than g / 2; the ratio to Earth's fall is the ratio of the gravities
+/// exactly.
 #[test]
 fn on_the_moon_a_body_falls_half_of_1_62_metres_in_its_first_second() {
     let earth = first_second(None);
     let moon = first_second(Some([0.0, -1.62, 0.0]));
-    let stepped = |g: f32| g * (60.0 * 61.0 / 2.0) / 3600.0;
+    let stepped = |g: f32| g * (240.0 * 241.0 / 2.0) / (240.0 * 240.0);
     eprintln!("first second: earth {earth:.4} m, moon {moon:.4} m");
     assert!((earth - stepped(9.81)).abs() < 1e-3, "earth {earth}");
     assert!((moon - stepped(1.62)).abs() < 1e-3, "moon {moon}");

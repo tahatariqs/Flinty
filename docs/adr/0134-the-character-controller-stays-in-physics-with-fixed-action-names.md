@@ -113,3 +113,5 @@ left four things alone:
   (`MOVE_FORWARD` ... `SPRINT`, and `ACTIONS`), and the player's
   `console::CHARACTER_ACTIONS` is that list, so the controls line can't
   drift from what the controller reads.
+- Since then: The sweep is Flint's own port of Rapier's controller since
+  [ADR 0147](0147-box3d-in-place-of-rapier.md), rule for rule.

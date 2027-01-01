@@ -27,6 +27,9 @@ members = [
     "crates/flint-android",
     "tools/arch-analyzer",
 ]
+# A dependency carried in the tree is no member: not built, tested or linted
+# as Flint's own code
+exclude = ["vendor/box3d-rust"]
 # What plain `cargo build`, `cargo test` and `cargo clippy` cover: every
 # member but one (#758). flint-android depends on ndk-sys, which compiles only
 # for Android targets: build it with `cargo ndk -p flint-android`. That is why
@@ -120,8 +123,11 @@ notify-debouncer-mini = "0.5"
 # puts image's defaults back for every native build.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 
-# Physics
-rapier3d = { version = "0.22", features = ["default"] }
+# Physics: Box3D's Rust port, carried in the tree with Flint's own changes to
+# it (ADR 0147, vendor/box3d-rust/README.md)
+box3d-rust = { path = "vendor/box3d-rust" }
+# The maths flint-physics lends the packages that build on it
+nalgebra = { version = "0.33", default-features = false, features = ["std", "macros"] }
 
 # Audio
 # No `cpal` here: the audio device (ALSA on Linux) is flint-audio's and
@@ -397,15 +403,16 @@ opt-level = 3
 [profile.dev.package.fearless_simd]
 opt-level = 3
 
-# And the physics (#1839): Rapier and Parry, where nalgebra's maths is
-# instantiated. Unoptimized, a step of the Mountain's forest (2,300 static
-# trunks, a ball rolling) cost a debug playtest ~21 ms, and CI's two runs of
-# it 3 minutes. With nothing moving, 5,000 trunks cost Rapier's step 1.5 ms
-# in debug against 10 us optimized. No float maths is reordered at any
+# And the physics (#1839): Box3D, and nalgebra where its maths isn't
+# generic. Unoptimized, a step of the Mountain's forest (2,300 static trunks,
+# a ball rolling) is most of a debug playtest's time. Its debug assertions
+# walk every body and contact of the world several times a step, so they are
+# off: its own tests run with them. No float maths is reordered at any
 # opt-level, so a debug playtest's report is the same bytes either way.
-[profile.dev.package.rapier3d]
+[profile.dev.package.box3d-rust]
 opt-level = 3
-[profile.dev.package.parry3d]
+debug-assertions = false
+[profile.dev.package.nalgebra]
 opt-level = 3
 
 # And the cave (#2311): a bake samples the field a few million times and

@@ -1,16 +1,15 @@
-//! Shape queries over the last step's pipeline, caught up since (#2348, #2269): a sphere swept
+//! Shape queries over the last step's world, caught up since (#2348, #2269): a sphere swept
 //! along a line, what a sphere or a box overlaps, and a ray that leaves
 //! named entities out. What a script's `sphere_cast`, `overlap_sphere`,
 //! `overlap_box` and `raycast` with options ask (`player/module.rs`).
 //!
 //! Each only reads: none changes the world, so a capture may ask them too
 //! (it lends no physics, and they answer nothing there). Like every
-//! query, a collider made since the last step isn't in the pipeline yet.
+//! query, a collider made since the last step isn't met yet.
 
+use crate::engine::prelude::*;
 use crate::{EntityRaycastHit, LayerMask, PhysicsSystem};
 use flint_core::EntityId;
-use rapier3d::parry::query::ShapeCastOptions;
-use rapier3d::prelude::*;
 
 /// What a query meets and leaves out (#2348). `Default` meets every
 /// collider but sensors and leaves nothing out.
@@ -53,7 +52,7 @@ impl QueryOptions {
 }
 
 impl PhysicsSystem {
-    /// Run `f` with the Rapier filter `options` make.
+    /// Run `f` with the filter `options` make.
     fn with_filter<R>(&self, options: &QueryOptions, f: impl FnOnce(QueryFilter) -> R) -> R {
         let ignore = &options.ignore;
         let predicate = |handle: ColliderHandle, _: &Collider| match self.sync.entity_of(handle) {
@@ -89,14 +88,8 @@ impl PhysicsSystem {
         );
         let w = &self.physics_world;
         let (handle, hit) = self.with_filter(options, |filter| {
-            w.query_pipeline.cast_ray_and_get_normal(
-                &w.rigid_body_set,
-                &w.collider_set,
-                &ray,
-                max_distance,
-                true,
-                filter,
-            )
+            w.queries()
+                .cast_ray_and_get_normal(&w.collider_set, &ray, max_distance, true, filter)
         })?;
         let point = ray.point_at(hit.time_of_impact);
         Some(EntityRaycastHit {
@@ -129,25 +122,17 @@ impl PhysicsSystem {
         if !asked {
             return None;
         }
-        let shape = Ball::new(radius);
+        let shape = Ball::new(radius).into();
         let at = Isometry::translation(origin[0], origin[1], origin[2]);
         let cast = ShapeCastOptions {
             max_time_of_impact: max_distance,
             target_distance: 0.0,
             stop_at_penetration: true,
-            compute_impact_geometry_on_penetration: true,
         };
         let w = &self.physics_world;
         let (handle, hit) = self.with_filter(options, |filter| {
-            w.query_pipeline.cast_shape(
-                &w.rigid_body_set,
-                &w.collider_set,
-                &at,
-                &(dir / len),
-                &shape,
-                cast,
-                filter,
-            )
+            w.queries()
+                .cast_shape(&w.collider_set, &at, &(dir / len), &shape, cast, filter)
         })?;
         // Witness and normal 1 are the world collider's, in world space
         let (p, n) = (hit.witness1, hit.normal1);
@@ -171,7 +156,7 @@ impl PhysicsSystem {
         if !asked {
             return Vec::new();
         }
-        self.overlapping(centre, &Ball::new(radius), options)
+        self.overlapping(centre, &Ball::new(radius).into(), options)
     }
 
     /// Every entity with a collider touching an axis-aligned box of these
@@ -186,32 +171,26 @@ impl PhysicsSystem {
             return Vec::new();
         }
         let [hx, hy, hz] = half_extents;
-        self.overlapping(centre, &Cuboid::new(vector![hx, hy, hz]), options)
+        self.overlapping(centre, &Cuboid::new(vector![hx, hy, hz]).into(), options)
     }
 
     fn overlapping(
         &self,
         centre: [f32; 3],
-        shape: &dyn Shape,
+        shape: &Shape,
         options: &QueryOptions,
     ) -> Vec<EntityId> {
         let at = Isometry::translation(centre[0], centre[1], centre[2]);
         let w = &self.physics_world;
         let mut found = Vec::new();
         self.with_filter(options, |filter| {
-            w.query_pipeline.intersections_with_shape(
-                &w.rigid_body_set,
-                &w.collider_set,
-                &at,
-                shape,
-                filter,
-                |handle| {
+            w.queries()
+                .intersections_with_shape(&w.collider_set, &at, shape, filter, |handle| {
                     found.extend(self.sync.entity_of(handle));
                     true
-                },
-            )
+                })
         });
-        // Rapier answers in its tree's order; an entity with a body and a
+        // The trees answer in their own order; an entity with a body and a
         // host's surface on it would be listed twice
         found.sort_unstable();
         found.dedup();

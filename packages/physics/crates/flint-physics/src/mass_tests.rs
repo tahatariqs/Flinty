@@ -4,7 +4,6 @@
 
 use super::*;
 use flint_runtime::EventBus;
-use rapier3d::prelude::MassProperties;
 
 fn spawn(world: &mut FlintWorld, name: &str, text: &str) -> EntityId {
     let id = world.spawn(name).unwrap();
@@ -22,7 +21,7 @@ fn steps(sys: &mut PhysicsSystem, world: &mut FlintWorld, n: usize) {
     }
 }
 
-fn body(sys: &PhysicsSystem, id: EntityId) -> &rapier3d::prelude::RigidBody {
+fn body(sys: &PhysicsSystem, id: EntityId) -> &RigidBody {
     &sys.bodies()[sys.body_of(id).unwrap()]
 }
 
@@ -41,7 +40,7 @@ fn close(a: f32, b: f32) -> bool {
 }
 
 // ----------------------------------------------------------------------
-// Done when: a body's Rapier mass equals `rigidbody.mass` whatever its
+// Done when: a body's mass equals `rigidbody.mass` whatever its
 // collider's size
 // ----------------------------------------------------------------------
 
@@ -102,7 +101,7 @@ fn a_box_keeps_its_shapes_inertia_and_centre_at_its_mass() {
     sys.initialize(&mut world).unwrap();
     steps(&mut sys, &mut world, 1);
 
-    let local = body(&sys, id).mass_properties().local_mprops;
+    let local = body(&sys, id).mass_properties();
     let com = local.local_com;
     assert!(
         close(com.x, 0.0) && close(com.y, 1.0) && close(com.z, 0.0),
@@ -170,10 +169,7 @@ fn a_rescaled_body_keeps_its_mass_and_takes_the_new_shapes_inertia() {
     let id = spawn(&mut world, "grows", &crate_of(0.0, 1.0, "mass = 2.0", ""));
     sys.initialize(&mut world).unwrap();
     steps(&mut sys, &mut world, 1);
-    let before = body(&sys, id)
-        .mass_properties()
-        .local_mprops
-        .principal_inertia();
+    let before = body(&sys, id).mass_properties().principal_inertia();
 
     let scale: toml::Value = toml::Value::Array(vec![toml::Value::Float(3.0); 3]);
     world.set_field(id, "transform", "scale", scale).unwrap();
@@ -185,7 +181,7 @@ fn a_rescaled_body_keeps_its_mass_and_takes_the_new_shapes_inertia() {
         "three times the size, still 2 kg: {}",
         b.mass()
     );
-    let after = b.mass_properties().local_mprops.principal_inertia();
+    let after = b.mass_properties().principal_inertia();
     // The same mass three times as wide: nine times the inertia
     assert!(
         close(after.x, before.x * 9.0),
@@ -202,11 +198,7 @@ fn a_packages_own_mass_survives_a_rescale() {
     steps(&mut sys, &mut world, 1);
 
     // What the vehicle does: the body's mass, centre and inertia, its own
-    let own = MassProperties::new(
-        rapier3d::prelude::point![0.0, -0.25, 0.0],
-        150.0,
-        rapier3d::prelude::vector![10.0, 12.0, 4.0],
-    );
+    let own = MassProperties::new(point![0.0, -0.25, 0.0], 150.0, vector![10.0, 12.0, 4.0]);
     let handle = sys.body_of(id).unwrap();
     sys.bodies_mut()[handle].set_additional_mass_properties(own, true);
     steps(&mut sys, &mut world, 1);
@@ -225,7 +217,7 @@ fn a_packages_own_mass_survives_a_rescale() {
         "still the package's 150 kg: {}",
         b.mass()
     );
-    let com = b.mass_properties().local_mprops.local_com;
+    let com = b.mass_properties().local_com;
     assert!(close(com.y, -0.25), "and its centre: {com:?}");
 }
 

@@ -192,7 +192,7 @@ impl PhysicsSubsystem {
             let made = grid
                 .shape
                 .as_ref()
-                .and_then(|m| m.0.downcast_ref::<crate::rapier::prelude::SharedShape>());
+                .and_then(|m| m.0.downcast_ref::<crate::engine::prelude::SharedShape>());
             if let Some(shape) = made {
                 physics.register_static_heightfield_shape(
                     grid.entity,

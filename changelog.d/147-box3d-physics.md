@@ -1,0 +1,4 @@
+### Physics is Box3D in place of Rapier (ADR 0147)
+**Package.** physics
+**What changed.** Bodies, colliders, joints, rays, walkers and vehicles keep their components, fields, script functions and defaults, and are simulated by Box3D. Heaps come to rest and then cost nothing; busy scenes step in about two thirds of the time or less. A static collider now stops a body at any speed, so `ccd` (and `soft_ccd`, which means the same) matters only against what moves. A landing slower than 0.35 m/s doesn't bounce, and a body rests about 5 mm over a mesh or a terrain. A heap falls another way than it did, so a recorded playtest may end elsewhere.
+**What to do.** Play the physics scenes once and retune what feels off; a motor on a light limb that reads weak wants `motor_model = "force"`. Rust that named `flint_physics::rapier` or called `rapier_mut()` names `flint_physics::engine` and calls `parts_mut()`. Numbers: ADR 0147.

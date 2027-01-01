@@ -10,33 +10,28 @@
 //! offset ([`FlintWorld::set_drawn_offsets`]), which only what draws reads;
 //! scripts, physics and the cameras' own steps keep the stepped poses.
 //!
-//! **Teleports don't smear.** The start pose is taken right before Rapier's
-//! step, after everything that moves a body by hand at that step (a
+//! **Teleports don't smear.** The start pose is taken as the step writes
+//! the new one, after everything that moves a body by hand at that step (a
 //! `vehicle_place`, a walker's teleport, a script's push), so a move made
 //! between steps is in both poses and only the step's own motion is
 //! blended. On the frames before that step a script's move (#1650) is drawn
 //! where it was put, with no offset.
 
-use std::collections::HashMap;
-
-use flint_core::EntityId;
+use crate::engine::prelude::*;
 use flint_ecs::FlintWorld;
-use rapier3d::prelude::*;
 
 use crate::sync::{iso_to_mat4, PhysicsSync};
 use crate::world::PhysicsWorld;
 
-/// Each dynamic body's pose as the last step began, and the share of a step
-/// the frame was last drawn at.
+/// The share of a step the frame was last drawn at. Where a body began the
+/// last step is its own to say (`RigidBody::before`).
 pub(crate) struct BetweenSteps {
-    before: HashMap<EntityId, Isometry<f32>>,
     alpha: f64,
 }
 
 impl Default for BetweenSteps {
     fn default() -> Self {
         Self {
-            before: HashMap::new(),
             // Before any frame is drawn between steps: at the step's end
             alpha: 1.0,
         }
@@ -44,27 +39,6 @@ impl Default for BetweenSteps {
 }
 
 impl BetweenSteps {
-    /// The dynamic bodies' poses as Rapier's step begins.
-    pub(crate) fn note_step_start(&mut self, sync: &PhysicsSync, physics: &PhysicsWorld) {
-        self.before.clear();
-        for id in &sync.dynamic_bodies {
-            let Some(body) = sync
-                .body_map
-                .get(id)
-                .and_then(|h| physics.get_rigid_body(*h))
-            else {
-                continue;
-            };
-            if body.is_dynamic() {
-                self.before.insert(*id, *body.position());
-            }
-        }
-    }
-
-    pub(crate) fn forget(&mut self, id: EntityId) {
-        self.before.remove(&id);
-    }
-
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
@@ -91,7 +65,7 @@ impl BetweenSteps {
         self.alpha = alpha;
         let t = alpha as f32;
         let mut offsets = Vec::new();
-        for (id, before) in &self.before {
+        for id in &sync.dynamic_bodies {
             // A body its package draws between steps itself (`draw_itself`)
             if sync.draw_themselves.contains(id) {
                 continue;
@@ -103,7 +77,10 @@ impl BetweenSteps {
             else {
                 continue;
             };
-            let now = body.position();
+            if !body.is_dynamic() {
+                continue;
+            }
+            let (before, now) = (body.before(physics.solver.steps()), body.position());
             // At rest (or asleep) over the step: drawn where it is, and a
             // renderer keeps its draws
             if before == now || t >= 1.0 {
@@ -138,7 +115,7 @@ fn blend(a: &Isometry<f32>, b: &Isometry<f32>, t: f32) -> Option<Isometry<f32>> 
 #[cfg(test)]
 mod tests {
     use super::blend;
-    use rapier3d::prelude::*;
+    use crate::engine::prelude::*;
 
     #[test]
     fn a_blend_lerps_the_position_and_slerps_the_turn() {

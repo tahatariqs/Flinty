@@ -2,7 +2,7 @@
 
 > **Package:** `vehicle`, a feature package: a game has `vehicle`, `vehicle_wheel`, `vehicle_input`, `vehicle_state` and the `vehicle` script module only when its `[packages]` lists `vehicle = "*"` ([Packages](packages.md)). It requires the `physics` package, whose `rigidbody` and `collider` carry it.
 
-A vehicle is a body on wheels that physics carries. It is a dynamic `rigidbody` with a `collider` for its chassis, and its children with `vehicle_wheel` are its wheels. Once each fixed physics step, the `vehicle` package casts a ray down from every wheel, pushes the body up on a spring, and turns the tyres' friction into drive, braking and cornering, through Rapier's raycast vehicle. On top of that sit **assists**, forces that pull the body toward arcade handling: a turn rate it holds, sideways grip, staying upright. Each assist is a tuning field, and 0 turns it off. With every assist at 0 the vehicle is a plain raycast car.
+A vehicle is a body on wheels that physics carries. It is a dynamic `rigidbody` with a `collider` for its chassis, and its children with `vehicle_wheel` are its wheels. Once each fixed physics step, the `vehicle` package casts a ray down from every wheel, pushes the body up on a spring, and turns the tyres' friction into drive, braking and cornering, through a raycast vehicle model. On top of that sit **assists**, forces that pull the body toward arcade handling: a turn rate it holds, sideways grip, staying upright. Each assist is a tuning field, and 0 turns it off. With every assist at 0 the vehicle is a plain raycast car.
 
 Because it is a body, a wall, another vehicle or a ramp is a contact, not a script. Because it steps at the fixed rate (1/60 s), it handles the same at 30 frames a second as at 144. The same scripted input played at 1/30 s and 1/144 s frames ends in the same place after 86 m of driving, to the bit (`crates/flint-player/tests/vehicle.rs` allows 0.25 m). A frame still decides when its input lands: a key pressed on a 1/30 s frame drives both of that frame's steps, so an input change can land one step (16.7 ms) apart at two frame rates. Why this model and not a port of an arcade kart, and what the prototype measured, is [ADR 0140](https://github.com/chrischaps/Flint/blob/main/docs/adr/0140-the-vehicle-package.md).
 
@@ -56,7 +56,7 @@ flowchart TB
         direction TB
         rd["the tuning and vehicle_input are read"] --> wh["the raycast wheels:<br/>springs, drive, brakes, tyre friction"]
         wh --> as["the assists, and a one-shot push"]
-        as --> rp["Rapier integrates the body"]
+        as --> rp["Physics integrates the body"]
     end
     pre["PreScripts<br/>vehicle_state written from the last step<br/>a player's actions written to vehicle_input"] --> scr["scripts run<br/>they read vehicle_state<br/>and write vehicle_input"]
     scr --> rd

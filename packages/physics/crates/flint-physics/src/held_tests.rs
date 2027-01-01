@@ -35,11 +35,12 @@ fn put_ground(sys: &mut PhysicsSystem, id: EntityId) {
     sys.register_static_heightfield(id, &field, 0.8, 0.1);
 }
 
+/// A ball that rolls to a stop (nothing else would ever stop it in a bowl).
 fn ball(world: &mut FlintWorld, name: &str, at: [f32; 3]) -> EntityId {
     let id = world.spawn(name).unwrap();
     let text = format!(
         "[transform]\nposition = [{}, {}, {}]\n\
-         [rigidbody]\nbody_type = \"dynamic\"\nmass = 1.0\n\
+         [rigidbody]\nbody_type = \"dynamic\"\nmass = 1.0\nangular_damping = 20.0\n\
          [collider]\nshape = \"sphere\"\nsize = [1.0, 1.0, 1.0]\nfriction = 0.8\n",
         at[0], at[1], at[2]
     );
@@ -51,7 +52,7 @@ fn ball(world: &mut FlintWorld, name: &str, at: [f32; 3]) -> EntityId {
 }
 
 /// One step as the player's subsystem takes it: the sync-in, the hold,
-/// then Rapier's step.
+/// then the step.
 fn step(sys: &mut PhysicsSystem, world: &mut FlintWorld, gap: bool) {
     sys.sync_in(world);
     sys.hold_over_gaps(gap, |x, z| gap && over_plan(x, z));
@@ -137,6 +138,10 @@ fn without_the_hold_the_ball_falls_through_the_world() {
 #[test]
 fn a_rolling_ball_held_rolls_on_when_its_ground_is_back() {
     let (mut world, mut sys, ground, id) = resting();
+    let undamped = toml::Value::Float(0.0);
+    world
+        .set_field(id, "rigidbody", "angular_damping", undamped)
+        .unwrap();
     sys.push(id, push::Push::Velocity([3.0, 0.0, 0.0]));
     for _ in 0..10 {
         step(&mut sys, &mut world, false);
